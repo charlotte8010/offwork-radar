@@ -8,6 +8,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
@@ -38,6 +41,87 @@ EMOJI_PATTERN = re.compile(
 )
 
 STANDUP_KINDS = ("个人备忘", "需协调", "明日重点", "今日进展")
+
+LLM_PROVIDERS = ("auto", "openai_compatible", "claude_cli", "rule")
+
+
+def mask_api_key(key: str) -> str:
+    """Return a masked representation of an API key without exposing secrets."""
+    clean = str(key or "").strip()
+    if not clean:
+        return ""
+    if len(clean) <= 8:
+        return "****"
+    return f"{clean[:4]}...{clean[-4:]}"
+
+
+def normalize_chat_completions_url(api_base: str) -> str:
+    """Normalize an OpenAI-compatible base URL or relay endpoint to /chat/completions."""
+    raw = str(api_base or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if raw.endswith("/chat/completions"):
+        return raw
+    parsed = urllib.parse.urlparse(raw)
+    path = (parsed.path or "").rstrip("/")
+    if not path:
+        return f"{raw}/v1/chat/completions"
+    return f"{raw}/chat/completions"
+
+
+def resolve_openai_compatible_config(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    """Resolve effective OpenAI-compatible config (local config > env vars)."""
+    llm_cfg = (cfg or {}).get("llm") if isinstance(cfg, dict) else {}
+    if not isinstance(llm_cfg, dict):
+        llm_cfg = {}
+
+    cfg_key = str(llm_cfg.get("api_key") or "").strip()
+    env_openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    env_deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+
+    if cfg_key:
+        api_key = cfg_key
+        key_source = "config"
+    elif env_openai_key:
+        api_key = env_openai_key
+        key_source = "env:OPENAI_API_KEY"
+    elif env_deepseek_key:
+        api_key = env_deepseek_key
+        key_source = "env:DEEPSEEK_API_KEY"
+    else:
+        api_key = ""
+        key_source = ""
+
+    api_base = str(
+        llm_cfg.get("api_base")
+        or os.environ.get("OPENAI_API_BASE")
+        or os.environ.get("OPENAI_BASE_URL")
+        or ("https://api.deepseek.com/v1" if key_source == "env:DEEPSEEK_API_KEY" else "https://api.openai.com/v1")
+    ).strip()
+
+    model = str(
+        llm_cfg.get("model")
+        or os.environ.get("OPENAI_MODEL")
+        or (
+            "deepseek-chat"
+            if ("deepseek" in api_base.lower() or key_source == "env:DEEPSEEK_API_KEY")
+            else "gpt-4o-mini"
+        )
+    ).strip()
+
+    try:
+        raw_timeout = int(llm_cfg.get("timeout_sec") or 45)
+    except (TypeError, ValueError):
+        raw_timeout = 45
+    timeout_sec = max(5, min(180, raw_timeout))
+
+    return {
+        "api_base": api_base,
+        "api_key": api_key,
+        "key_source": key_source,
+        "model": model,
+        "timeout_sec": timeout_sec,
+    }
 
 
 def strip_emoji(text: str) -> str:
@@ -681,37 +765,179 @@ def _try_claude_cli(prompt: str, timeout_sec: int) -> tuple[dict[str, Any] | Non
     return None, "claude_cli 返回结构缺少 standup/todos"
 
 
-def _try_openai_compatible(prompt: str, cfg: dict[str, Any]) -> dict[str, Any] | None:
-    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("DEEPSEEK_API_KEY")
-    if not api_key:
+def _extract_json_payload(raw: str) -> dict[str, Any] | None:
+    text = str(raw or "").strip()
+    if not text:
         return None
-    base = cfg.get("llm", {}).get("api_base") or (
-        "https://api.deepseek.com/v1" if os.environ.get("DEEPSEEK_API_KEY") else "https://api.openai.com/v1"
-    )
-    model = cfg.get("llm", {}).get("model") or ("deepseek-chat" if os.environ.get("DEEPSEEK_API_KEY") else "gpt-4o-mini")
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1).strip()
+    m = re.search(r"\{[\s\S]*\}", text)
+    if not m:
+        return None
+    try:
+        parsed = json.loads(m.group(0))
+        if isinstance(parsed, dict) and ("standup" in parsed or "todos" in parsed):
+            return parsed
+    except json.JSONDecodeError:
+        return None
+    return None
+
+
+def _sanitize_error(exc: Exception, api_key: str) -> str:
+    msg = str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body_txt = exc.read().decode("utf-8", errors="replace").strip()
+            if body_txt:
+                msg = f"HTTP {exc.code}: {body_txt[:220]}"
+            else:
+                msg = f"HTTP {exc.code}: {exc.reason}"
+        except Exception:
+            msg = f"HTTP {exc.code}"
+    if api_key:
+        msg = msg.replace(api_key, "***")
+    return msg[:220]
+
+
+def _try_openai_compatible(prompt: str, cfg: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    resolved = resolve_openai_compatible_config(cfg)
+    api_key = resolved["api_key"]
+    if not api_key:
+        return None, "未配置 OpenAI 兼容 API Key"
+    endpoint = normalize_chat_completions_url(resolved["api_base"])
+    if not endpoint.startswith(("http://", "https://")):
+        return None, "OpenAI 兼容接口地址需以 http:// 或 https:// 开头"
+    model = resolved["model"] or "gpt-4o-mini"
+    timeout_sec = int(resolved["timeout_sec"])
+
     body = json.dumps(
         {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.2,
-        }
+        },
+        ensure_ascii=False,
     ).encode("utf-8")
     req = urllib.request.Request(
-        f"{base.rstrip('/')}/chat/completions",
+        endpoint,
         data=body,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "OffworkRadar/1.0",
+        },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            content = data["choices"][0]["message"]["content"]
-            m = re.search(r"\{[\s\S]*\}", content)
-            if m:
-                return json.loads(m.group(0))
-    except Exception:
-        return None
-    return None
+            choices = data.get("choices") or []
+            content = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
+            parsed = _extract_json_payload(content)
+            if parsed:
+                return parsed, ""
+            return None, f"OpenAI 兼容接口（{model}）返回内容不含有效 JSON"
+    except Exception as exc:
+        return None, f"OpenAI 兼容接口调用失败: {_sanitize_error(exc, api_key)}"
+
+
+def test_llm_connection(
+    api_base: str,
+    api_key: str,
+    model: str,
+    timeout_sec: int = 15,
+) -> dict[str, Any]:
+    """Send a minimal probe request to verify relay/OpenAI-compatible API connectivity."""
+    clean_base = str(api_base or "").strip()
+    clean_key = str(api_key or "").strip()
+    clean_model = str(model or "").strip()
+    endpoint = normalize_chat_completions_url(clean_base)
+
+    if not endpoint or not endpoint.startswith(("http://", "https://")):
+        return {
+            "ok": False,
+            "latency_ms": 0,
+            "endpoint": endpoint,
+            "model": clean_model,
+            "reply": "",
+            "message": "接口地址需以 http:// 或 https:// 开头",
+        }
+    if not clean_key:
+        return {
+            "ok": False,
+            "latency_ms": 0,
+            "endpoint": endpoint,
+            "model": clean_model,
+            "reply": "",
+            "message": "请先填写 API Key",
+        }
+    if not clean_model:
+        return {
+            "ok": False,
+            "latency_ms": 0,
+            "endpoint": endpoint,
+            "model": clean_model,
+            "reply": "",
+            "message": "请先填写模型名称（Model）",
+        }
+
+    safe_timeout = max(3, min(60, int(timeout_sec or 15)))
+    body = json.dumps(
+        {
+            "model": clean_model,
+            "messages": [{"role": "user", "content": "Reply with OK"}],
+            "max_tokens": 16,
+            "temperature": 0,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {clean_key}",
+            "User-Agent": "OffworkRadar/1.0",
+        },
+        method="POST",
+    )
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=safe_timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            data = json.loads(raw)
+            choices = data.get("choices") or []
+            if not choices:
+                return {
+                    "ok": False,
+                    "latency_ms": latency_ms,
+                    "endpoint": endpoint,
+                    "model": clean_model,
+                    "reply": "",
+                    "message": "接口返回缺少 choices 字段，请检查是否兼容 OpenAI 格式",
+                }
+            reply = str((choices[0].get("message") or {}).get("content") or "").strip()[:120]
+            resp_model = str(data.get("model") or clean_model)
+            return {
+                "ok": True,
+                "latency_ms": latency_ms,
+                "endpoint": endpoint,
+                "model": resp_model,
+                "reply": reply or "OK",
+                "message": f"连接成功（{latency_ms} ms，模型：{resp_model}）",
+            }
+    except Exception as exc:
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "latency_ms": latency_ms,
+            "endpoint": endpoint,
+            "model": clean_model,
+            "reply": "",
+            "message": f"连接失败（{latency_ms} ms）：{_sanitize_error(exc, clean_key)}",
+        }
 
 
 def _sanitize_analysis(raw: dict[str, Any], engine: str, today_str: str) -> dict[str, Any]:
@@ -1210,7 +1436,7 @@ def analyze_signals(
     if not has_input:
         return {"standup": [], "todos": [], "topic_updates": [], "engine": "empty"}
 
-    if provider in ("auto", "ai_service_gateway", "claude_cli", "env_api"):
+    if provider in ("auto", "openai_compatible", "env_api", "ai_service_gateway", "claude_cli"):
         prompt = _build_llm_prompt(
             signals,
             cfg,
@@ -1223,6 +1449,15 @@ def analyze_signals(
         prompt = ""
 
     llm_errors: list[str] = []
+
+    if provider in ("auto", "openai_compatible", "env_api"):
+        parsed, oai_err = _try_openai_compatible(prompt, cfg)
+        if parsed:
+            return attach_source_contexts(
+                _sanitize_analysis(parsed, "openai_compatible", today_str), signals, cfg=cfg, now=now
+            )
+        if oai_err:
+            llm_errors.append(oai_err)
 
     if provider in ("auto", "ai_service_gateway"):
         parsed, gw_err = _try_ai_service_gateway(prompt, cfg)
@@ -1241,13 +1476,6 @@ def analyze_signals(
             )
         if cli_err:
             llm_errors.append(cli_err)
-
-    if provider in ("auto", "env_api"):
-        parsed = _try_openai_compatible(prompt, cfg)
-        if parsed:
-            return attach_source_contexts(
-                _sanitize_analysis(parsed, "env_api", today_str), signals, cfg=cfg, now=now
-            )
 
     fallback_res = attach_source_contexts(
         rule_fallback_analyze(signals, cfg, standup_note=standup_note, now=now),

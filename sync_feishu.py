@@ -339,6 +339,46 @@ def fetch_cloud_topics(cfg: dict[str, Any], warnings: list[str]) -> dict[str, An
     return {"topics": topics, "recent_logs": recent_logs}
 
 
+def fetch_cloud_llm_config(cfg: dict[str, Any], warnings: list[str]) -> dict[str, Any] | None:
+    """Fetch optional LLM config stored in cloud radar_meta (used only if local config/env lack API key)."""
+    app_id = cfg.get("outputs", {}).get("feishu_app_id", "").strip()
+    if not app_id:
+        return None
+
+    sql_query = "SELECT core_groups_json FROM radar_meta WHERE meta_key = 'llm_config' LIMIT 1;"
+    res = run_lark(
+        ["apps", "+db-execute", "--app-id", app_id, "--environment", "online", "--sql", sql_query, "--yes"],
+        cwd=BASE_DIR,
+        timeout=30,
+    )
+    if not res.get("ok"):
+        return None
+
+    rows = res.get("data")
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None
+
+    raw = rows[0].get("core_groups_json")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+
+    result: dict[str, Any] = {}
+    for field in ("provider", "api_base", "api_key", "model"):
+        val = str(parsed.get(field) or "").strip()
+        if val:
+            result[field] = val
+    if parsed.get("timeout_sec") is not None:
+        try:
+            result["timeout_sec"] = max(5, min(180, int(parsed["timeout_sec"])))
+        except (TypeError, ValueError):
+            pass
+    return result or None
+
+
 def _sql_topic_id_expr(record: dict[str, Any]) -> str:
     tid = str(record.get("topic_id", "") or "").strip()
     if tid and re.fullmatch(r"[0-9a-fA-F-]{32,36}", tid):

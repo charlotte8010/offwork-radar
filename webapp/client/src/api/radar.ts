@@ -11,14 +11,18 @@ import type {
   DeleteRadarItemResponse,
   DeleteTopicLogResponse,
   DeleteTopicResponse,
+  LlmConfigDto,
   MergeTopicRequest,
   RadarItemDto,
   RenameCategoryRequest,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
   SyncStatusDto,
+  TestLlmConfigRequest,
+  TestLlmConfigResponse,
   TopicDto,
   TopicLogDto,
+  UpdateLlmConfigRequest,
   UpdateRadarItemRequest,
   UpdateTopicLogRequest,
   UpdateTopicRequest,
@@ -277,6 +281,47 @@ export async function deleteTopicLog(id: string): Promise<DeleteTopicLogResponse
     return res.data;
   } catch (error) {
     logger.error('删除事项进度失败', error);
+    throw error;
+  }
+}
+
+export async function fetchLlmConfig(): Promise<LlmConfigDto> {
+  try {
+    const res = await axiosForBackend<LlmConfigDto>({
+      url: '/api/radar/llm-config',
+      method: 'GET',
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('获取模型配置失败', error);
+    throw error;
+  }
+}
+
+export async function updateLlmConfig(payload: UpdateLlmConfigRequest): Promise<LlmConfigDto> {
+  try {
+    const res = await axiosForBackend<LlmConfigDto>({
+      url: '/api/radar/llm-config',
+      method: 'PUT',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('保存模型配置失败', error);
+    throw error;
+  }
+}
+
+export async function testLlmConfig(payload: TestLlmConfigRequest): Promise<TestLlmConfigResponse> {
+  try {
+    const res = await axiosForBackend<TestLlmConfigResponse>({
+      url: '/api/radar/llm-config/test',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('测试模型连接失败', error);
     throw error;
   }
 }

@@ -110,8 +110,14 @@ def run_lark(
 
 
 def load_config(config_path: Path | None = None) -> dict[str, Any]:
-    """Load config.json from disk."""
+    """Load config.json from disk, falling back to config.example.json on fresh clones."""
     path = config_path or (BASE_DIR / "config.json")
+    if not path.exists() and config_path is None:
+        example_path = BASE_DIR / "config.example.json"
+        if example_path.exists():
+            with open(example_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        return {}
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 

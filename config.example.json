@@ -49,9 +49,11 @@
   },
   "llm": {
     "provider": "auto",
-    "claude_timeout_sec": 55,
     "api_base": "",
+    "api_key": "",
     "model": "",
+    "timeout_sec": 45,
+    "claude_timeout_sec": 55,
     "gateway_url": "",
     "gateway_model": ""
   }

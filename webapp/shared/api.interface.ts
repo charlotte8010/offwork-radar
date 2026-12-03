@@ -247,3 +247,43 @@ export interface DeleteTopicLogResponse {
   ok: boolean;
   id: string;
 }
+
+export const LLM_PROVIDERS = ['auto', 'openai_compatible', 'claude_cli', 'rule'] as const;
+export type LlmProvider = (typeof LLM_PROVIDERS)[number];
+export const isLlmProvider = (v: string): v is LlmProvider =>
+  (LLM_PROVIDERS as readonly string[]).includes(v);
+
+export interface LlmConfigDto {
+  provider: LlmProvider;
+  apiBase: string;
+  model: string;
+  timeoutSec: number;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+  updatedAt: string;
+}
+
+export interface UpdateLlmConfigRequest {
+  provider?: LlmProvider;
+  apiBase?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  model?: string;
+  timeoutSec?: number;
+}
+
+export interface TestLlmConfigRequest {
+  apiBase?: string;
+  apiKey?: string;
+  model?: string;
+  timeoutSec?: number;
+}
+
+export interface TestLlmConfigResponse {
+  ok: boolean;
+  latencyMs: number;
+  endpoint: string;
+  model: string;
+  reply: string;
+  message: string;
+}

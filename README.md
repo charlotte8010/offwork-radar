@@ -19,7 +19,9 @@
    - 支持 **AI 新识别专项待确认弹窗**：同步发现新专项时，可手动确认纳入、改名、合并到已有事项或忽略。
    - 勾选完成关联待办时自动在当天时间轴记录一条「待办完成」进展；支持一键复制纯文本汇报摘要。
 
-3. **桌面联动与静默定时同步**
+3. **桌面联动、定时同步与可视化模型设置**
+   - **OpenAI 兼容 API / 第三方中转站优先**：默认优先使用任意 OpenAI Chat Completions 兼容接口（自定义中转站、DeepSeek、OpenAI、OpenRouter、硅基流动、通义千问等）。
+   - **双端可视化配置 + 一键测通**：支持在 **桌面启动器（`offwork_app.py`）** 与 **Web 看板右上角「模型设置」** 中直接填入 Base URL、API Key、模型名与超时时间，并点击「测试连接」验证真实延迟与响应，无需手动改命令行或配置文件。
    - 支持网页端点击「同步飞书」下发同步信号，本地常驻守护进程自动接管执行并回传状态。
    - 支持 Windows 定时任务（早间开机补跑 + 工作日每 2 小时静默同步）。
 
@@ -52,7 +54,7 @@
 
 ## 快速开始
 
-### 1. 准备配置文件与大模型密钥
+### 1. 准备配置文件与大模型接入
 
 ```bash
 cp config.example.json config.json
@@ -60,18 +62,40 @@ cp config.example.json config.json
 
 编辑 `config.json`，填入自己的用户标识、群匹配关键词及部署目标应用信息。
 
-大模型密钥通过环境变量配置（按顺序自动探测，也可使用本地 `claude` CLI）：
+#### 大模型配置方式（推荐中转站或 OpenAI 兼容 API）
+
+默认按以下优先级自动探测可用通道：**OpenAI 兼容 API / 中转站** -> **自定义网关** -> **本地 `claude` CLI（可选备用）** -> **本地规则引擎兜底**。
+
+你可以任选下面三种方式之一完成配置：
+
+- **方式 A：可视化界面配置（最简单，推荐）**
+  - **桌面端**：运行 `python offwork_app.py`，点击右上角「**模型设置**」，选择预设或输入中转站 Base URL（如 `https://your-relay.com/v1`，请求时会自动补全 `/chat/completions`）、API Key 与模型名，点击「测试连接」验证通过后保存，配置会写入本地 `config.json`（不上传云端）。
+  - **Web 端**：打开看板页面，点击右上角「**模型设置**」，即可可视化编辑、测试连通性并保存至云端数据库。页面对已存 Key 全程脱敏展示，不会明文回显；本地运行同步时始终以本机 `config.json` 或环境变量为最高优先级，云端配置仅作为未配置本机 Key 时的补充回退（适合个人自托管环境）。
+
+- **方式 B：写入 `config.json` 的 `llm` 字段**
+
+```json
+"llm": {
+  "provider": "auto",
+  "api_base": "https://your-relay.com/v1",
+  "api_key": "your-api-key",
+  "model": "gpt-4o-mini",
+  "timeout_sec": 45
+}
+```
+
+- **方式 C：通过环境变量注入（适合 CI 或服务器部署）**
 
 ```bash
-# 方式一：OpenAI / DeepSeek 兼容接口
-export DEEPSEEK_API_KEY="your-key"
-# 或
-export OPENAI_API_KEY="your-key"
+export OPENAI_API_BASE="https://your-relay.com/v1"
+export OPENAI_API_KEY="your-api-key"
+export OPENAI_MODEL="gpt-4o-mini"
 
-# 方式二：自定义网关（OpenAI Chat Completions 兼容格式）
-export AI_SERVICE_LLM_BASE_URL="https://your-gateway/v1/chat/completions"
-export AI_SERVICE_LLM_API_KEY="your-key"
+# 或直接使用 DeepSeek 官方接口（未设 OPENAI_API_BASE 时自动走 DeepSeek）
+export DEEPSEEK_API_KEY="your-deepseek-key"
 ```
+
+> 说明：若本地安装了 `claude` CLI，也会作为备用通道（可显式将 `llm.provider` 设为 `claude_cli`）；即使未配置任何大模型，程序仍会自动降级为内置规则引擎完成基础提取，不会阻塞归档流程。
 
 ### 2. 初始化数据库与启动 Web 看板
 

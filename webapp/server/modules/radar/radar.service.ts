@@ -9,14 +9,18 @@ import {
   DeleteRadarItemResponse,
   DeleteTopicLogResponse,
   DeleteTopicResponse,
+  LlmConfigDto,
+  LlmProvider,
   RadarImageRef,
   RadarItemDto,
   RadarMetaDto,
   SyncStatusDto,
+  TestLlmConfigResponse,
   TopicContact,
   TopicDto,
   TopicLogDto,
   TopicStatus,
+  isLlmProvider,
   isRadarPriority,
   isRadarSection,
   isSyncRequestStatus,
@@ -30,6 +34,8 @@ import {
   CreateTopicLogDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
+  TestLlmConfigDto,
+  UpdateLlmConfigDto,
   UpdateRadarItemDto,
   UpdateTopicDto,
   UpdateTopicLogDto,
@@ -45,6 +51,7 @@ const DEFAULT_CATEGORIES: readonly string[] = [
 
 const CATEGORIES_META_KEY = 'categories';
 const SYNC_REQUEST_META_KEY = 'sync_request';
+const LLM_CONFIG_META_KEY = 'llm_config';
 const SYNC_RUNNING_STALE_MS = 4 * 60 * 1000;
 const SYNC_PENDING_STALE_MS = 60 * 1000;
 
@@ -997,5 +1004,294 @@ export class RadarService {
       throw new NotFoundException('进度记录不存在');
     }
     return { ok: true, id };
+  }
+
+  private maskApiKey(key: string): string {
+    const clean = key.trim();
+    if (!clean) return '';
+    if (clean.length <= 8) return '****';
+    return `${clean.slice(0, 4)}...${clean.slice(-4)}`;
+  }
+
+  private normalizeChatCompletionsUrl(apiBase: string): string {
+    const raw = apiBase.trim().replace(/\/+$/, '');
+    if (!raw) return '';
+    if (raw.endsWith('/chat/completions')) return raw;
+    try {
+      const parsed = new URL(raw);
+      const path = parsed.pathname.replace(/\/+$/, '');
+      if (!path) return `${raw}/v1/chat/completions`;
+      return `${raw}/chat/completions`;
+    } catch {
+      return `${raw}/chat/completions`;
+    }
+  }
+
+  private async getStoredLlmConfig(): Promise<{
+    provider: LlmProvider;
+    apiBase: string;
+    apiKey: string;
+    model: string;
+    timeoutSec: number;
+    updatedAt: string;
+  }> {
+    const rows: RadarMetaRow[] = await this.db
+      .select()
+      .from(radarMeta)
+      .where(eq(radarMeta.metaKey, LLM_CONFIG_META_KEY))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) {
+      return {
+        provider: 'auto',
+        apiBase: '',
+        apiKey: '',
+        model: '',
+        timeoutSec: 45,
+        updatedAt: '',
+      };
+    }
+
+    let parsed: Record<string, unknown> = {};
+    try {
+      const raw: unknown = JSON.parse(row.coreGroupsJson || '{}');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        parsed = raw as Record<string, unknown>;
+      }
+    } catch {
+      parsed = {};
+    }
+
+    const rawProvider = typeof parsed.provider === 'string' ? parsed.provider.trim() : 'auto';
+    const provider: LlmProvider = isLlmProvider(rawProvider) ? rawProvider : 'auto';
+    const apiBase = typeof parsed.api_base === 'string' ? parsed.api_base.trim() : '';
+    const apiKey = typeof parsed.api_key === 'string' ? parsed.api_key.trim() : '';
+    const model = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+    const rawTimeout = typeof parsed.timeout_sec === 'number' ? parsed.timeout_sec : 45;
+    const timeoutSec = Math.max(5, Math.min(180, Math.round(rawTimeout)));
+
+    return {
+      provider,
+      apiBase,
+      apiKey,
+      model,
+      timeoutSec,
+      updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
+    };
+  }
+
+  async getLlmConfig(): Promise<LlmConfigDto> {
+    const stored = await this.getStoredLlmConfig();
+    return {
+      provider: stored.provider,
+      apiBase: stored.apiBase,
+      model: stored.model,
+      timeoutSec: stored.timeoutSec,
+      hasApiKey: stored.apiKey.length > 0,
+      apiKeyMasked: this.maskApiKey(stored.apiKey),
+      updatedAt: stored.updatedAt,
+    };
+  }
+
+  async updateLlmConfig(dto: UpdateLlmConfigDto): Promise<LlmConfigDto> {
+    const prev = await this.getStoredLlmConfig();
+
+    const nextProvider: LlmProvider =
+      typeof dto.provider === 'string' && isLlmProvider(dto.provider) ? dto.provider : prev.provider;
+    const nextApiBase =
+      typeof dto.apiBase === 'string' ? dto.apiBase.trim() : prev.apiBase;
+
+    if (nextApiBase && !/^https?:\/\//i.test(nextApiBase)) {
+      throw new BadRequestException('接口地址需以 http:// 或 https:// 开头');
+    }
+
+    const incomingKey = typeof dto.apiKey === 'string' ? dto.apiKey.trim() : '';
+    let nextApiKey = prev.apiKey;
+    if (dto.clearApiKey && !incomingKey) {
+      nextApiKey = '';
+    } else if (incomingKey) {
+      nextApiKey = incomingKey;
+    }
+
+    const nextModel = typeof dto.model === 'string' ? dto.model.trim() : prev.model;
+    const nextTimeout =
+      typeof dto.timeoutSec === 'number'
+        ? Math.max(5, Math.min(180, Math.round(dto.timeoutSec)))
+        : prev.timeoutSec;
+
+    const serialized = JSON.stringify({
+      provider: nextProvider,
+      api_base: nextApiBase,
+      api_key: nextApiKey,
+      model: nextModel,
+      timeout_sec: nextTimeout,
+    });
+
+    const now = new Date();
+    await this.db
+      .insert(radarMeta)
+      .values({
+        metaKey: LLM_CONFIG_META_KEY,
+        lastRunDisplay: '',
+        windowLabel: '',
+        coreGroupsJson: serialized,
+      })
+      .onConflictDoUpdate({
+        target: radarMeta.metaKey,
+        set: {
+          coreGroupsJson: serialized,
+          updatedAt: now,
+        },
+      });
+
+    return {
+      provider: nextProvider,
+      apiBase: nextApiBase,
+      model: nextModel,
+      timeoutSec: nextTimeout,
+      hasApiKey: nextApiKey.length > 0,
+      apiKeyMasked: this.maskApiKey(nextApiKey),
+      updatedAt: now.toISOString(),
+    };
+  }
+
+  async testLlmConfig(dto: TestLlmConfigDto): Promise<TestLlmConfigResponse> {
+    const stored = await this.getStoredLlmConfig();
+    const apiBase = (typeof dto.apiBase === 'string' ? dto.apiBase.trim() : '') || stored.apiBase;
+    const apiKey = (typeof dto.apiKey === 'string' ? dto.apiKey.trim() : '') || stored.apiKey;
+    const model = (typeof dto.model === 'string' ? dto.model.trim() : '') || stored.model;
+    const endpoint = this.normalizeChatCompletionsUrl(apiBase);
+
+    if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        endpoint,
+        model,
+        reply: '',
+        message: '接口地址需以 http:// 或 https:// 开头',
+      };
+    }
+    if (!apiKey) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        endpoint,
+        model,
+        reply: '',
+        message: '请先填写 API Key',
+      };
+    }
+    if (!model) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        endpoint,
+        model,
+        reply: '',
+        message: '请先填写模型名称（Model）',
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutMs = Math.max(5000, Math.min(20000, (dto.timeoutSec ?? stored.timeoutSec) * 1000));
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const startMs = Date.now();
+
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'User-Agent': 'OffworkRadar/1.0',
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: 'Reply with OK' }],
+          max_tokens: 16,
+          temperature: 0,
+        }),
+        signal: controller.signal,
+      });
+
+      const latencyMs = Date.now() - startMs;
+      const rawText = await resp.text();
+      if (!resp.ok) {
+        const cleanErr = rawText.replaceAll(apiKey, '***').slice(0, 200);
+        return {
+          ok: false,
+          latencyMs,
+          endpoint,
+          model,
+          reply: '',
+          message: `连接失败（${latencyMs} ms）：HTTP ${resp.status} ${cleanErr}`.trim(),
+        };
+      }
+
+      let parsed: Record<string, unknown> = {};
+      try {
+        const jsonObj: unknown = JSON.parse(rawText);
+        if (jsonObj && typeof jsonObj === 'object') {
+          parsed = jsonObj as Record<string, unknown>;
+        }
+      } catch {
+        return {
+          ok: false,
+          latencyMs,
+          endpoint,
+          model,
+          reply: '',
+          message: `连接失败（${latencyMs} ms）：返回内容不是有效的 JSON`,
+        };
+      }
+
+      const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+      const firstChoice =
+        choices[0] && typeof choices[0] === 'object'
+          ? (choices[0] as { message?: { content?: unknown } })
+          : undefined;
+      if (!firstChoice) {
+        return {
+          ok: false,
+          latencyMs,
+          endpoint,
+          model,
+          reply: '',
+          message: `返回缺少 choices 字段（${latencyMs} ms），请确认接口兼容 OpenAI Chat Completions`,
+        };
+      }
+
+      const replyText =
+        typeof firstChoice.message?.content === 'string'
+          ? firstChoice.message.content.trim().slice(0, 120)
+          : '';
+      const respModel =
+        typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : model;
+
+      return {
+        ok: true,
+        latencyMs,
+        endpoint,
+        model: respModel,
+        reply: replyText || 'OK',
+        message: `连接成功（${latencyMs} ms，模型：${respModel}）`,
+      };
+    } catch (err: unknown) {
+      const latencyMs = Date.now() - startMs;
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const cleanMsg = rawMsg.replaceAll(apiKey, '***').slice(0, 200);
+      return {
+        ok: false,
+        latencyMs,
+        endpoint,
+        model,
+        reply: '',
+        message: `连接失败（${latencyMs} ms）：${cleanMsg}`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

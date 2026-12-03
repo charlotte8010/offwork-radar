@@ -29,6 +29,7 @@ import type {
 import { radarApi } from '@/api';
 import EditRadarItemModal from './EditRadarItemModal';
 import ImageLightboxModal from './ImageLightboxModal';
+import LlmSettingsModal from './LlmSettingsModal';
 import TopicProgressPanel from './TopicProgressPanel';
 import TopicSuggestModal from './TopicSuggestModal';
 import UndoBanner, { type UndoBannerState } from './UndoBanner';
@@ -119,6 +120,7 @@ export default function RadarPage() {
 
   // Edit plan modal state
   const [editingItem, setEditingItem] = useState<RadarItemDto | null>(null);
+  const [showLlmModal, setShowLlmModal] = useState<boolean>(false);
 
   // Remote Feishu sync state
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
@@ -979,6 +981,14 @@ export default function RadarPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowLlmModal(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#1E293B]"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              <span>模型设置</span>
+            </button>
             <button
               type="button"
               onClick={() => void loadBoard(true)}
@@ -1976,6 +1986,7 @@ export default function RadarPage() {
           onClose={() => setLightboxState(null)}
         />
       ) : null}
+      {showLlmModal ? <LlmSettingsModal onClose={() => setShowLlmModal(false)} /> : null}
     </div>
   );
 }

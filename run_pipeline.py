@@ -17,6 +17,7 @@ from lark_client import BASE_DIR, load_config
 from render_web import render_dashboard
 from sync_feishu import (
     fetch_cloud_items,
+    fetch_cloud_llm_config,
     fetch_cloud_topics,
     notify_self_im,
     sync_images_to_miaoda,
@@ -177,9 +178,28 @@ def _run_pipeline_unlocked(
             f"文档评论 {len(signals.get('doc_comments', []))} 条"
         ),
     )
+    effective_cfg = dict(cfg)
+    local_llm = dict(cfg.get("llm") or {})
+    local_provider = str(local_llm.get("provider") or "auto").strip() or "auto"
+    has_local_llm_key = bool(
+        str(local_llm.get("api_key") or "").strip()
+        or str(local_llm.get("gateway_url") or "").strip()
+        or os.environ.get("OPENAI_API_KEY", "").strip()
+        or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        or os.environ.get("AI_SERVICE_LLM_API_KEY", "").strip()
+    )
+    if not has_local_llm_key and local_provider == "auto":
+        cloud_llm = fetch_cloud_llm_config(cfg, warnings)
+        if cloud_llm:
+            merged_llm = dict(local_llm)
+            for k, v in cloud_llm.items():
+                if v not in ("", None) and not merged_llm.get(k):
+                    merged_llm[k] = v
+            effective_cfg["llm"] = merged_llm
+
     analysis = analyze_signals(
         signals,
-        cfg,
+        effective_cfg,
         standup_note=standup_note,
         now=now,
         existing_items=cloud_items,

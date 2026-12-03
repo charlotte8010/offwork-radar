@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
 } from '@nestjs/common';
 import { NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
 import {
@@ -16,8 +17,10 @@ import {
   DeleteRadarItemResponse,
   DeleteTopicLogResponse,
   DeleteTopicResponse,
+  LlmConfigDto,
   RadarItemDto,
   SyncStatusDto,
+  TestLlmConfigResponse,
   TopicDto,
   TopicLogDto,
 } from '@shared/api.interface';
@@ -30,6 +33,8 @@ import {
   RenameCategoryDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
+  TestLlmConfigDto,
+  UpdateLlmConfigDto,
   UpdateRadarItemDto,
   UpdateTopicDto,
   UpdateTopicLogDto,
@@ -54,6 +59,23 @@ export class RadarController {
   @Post('sync-trigger')
   async triggerSync(): Promise<SyncStatusDto> {
     return this.radarService.triggerSync();
+  }
+
+  @Get('llm-config')
+  async getLlmConfig(): Promise<LlmConfigDto> {
+    return this.radarService.getLlmConfig();
+  }
+
+  @NeedLogin()
+  @Put('llm-config')
+  async updateLlmConfig(@Body() dto: UpdateLlmConfigDto): Promise<LlmConfigDto> {
+    return this.radarService.updateLlmConfig(dto);
+  }
+
+  @NeedLogin()
+  @Post('llm-config/test')
+  async testLlmConfig(@Body() dto: TestLlmConfigDto): Promise<TestLlmConfigResponse> {
+    return this.radarService.testLlmConfig(dto);
   }
 
   @NeedLogin()

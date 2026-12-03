@@ -9,6 +9,7 @@ import {
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -20,6 +21,7 @@ import {
   CreateRadarItemRequest,
   CreateTopicLogRequest,
   CreateTopicRequest,
+  LLM_PROVIDERS,
   MergeTopicRequest,
   RADAR_PRIORITIES,
   RADAR_SECTIONS,
@@ -29,7 +31,9 @@ import {
   RestoreRadarItemRequest,
   TOPIC_LOG_SOURCES,
   TOPIC_STATUSES,
+  TestLlmConfigRequest,
   TopicContact,
+  UpdateLlmConfigRequest,
   UpdateRadarItemRequest,
   UpdateTopicLogRequest,
   UpdateTopicRequest,
@@ -415,4 +419,62 @@ export class UpdateTopicLogDto implements UpdateTopicLogRequest {
   @MinLength(1)
   @MaxLength(2000)
   content?: string;
+}
+
+export class UpdateLlmConfigDto implements UpdateLlmConfigRequest {
+  @IsOptional()
+  @IsString()
+  @IsIn(LLM_PROVIDERS)
+  provider?: 'auto' | 'openai_compatible' | 'claude_cli' | 'rule';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiBase?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiKey?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  clearApiKey?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  model?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(5)
+  @Max(180)
+  timeoutSec?: number;
+}
+
+export class TestLlmConfigDto implements TestLlmConfigRequest {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiBase?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  model?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(5)
+  @Max(180)
+  timeoutSec?: number;
 }

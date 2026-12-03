@@ -18,7 +18,13 @@ import urllib.request
 from typing import Any
 import webbrowser
 
-from lark_client import BASE_DIR, load_config, no_window_kwargs
+from analyzer import (
+    LLM_PROVIDERS,
+    mask_api_key,
+    resolve_openai_compatible_config,
+    test_llm_connection,
+)
+from lark_client import BASE_DIR, load_config, no_window_kwargs, save_config
 from run_pipeline import load_state, run_pipeline
 
 
@@ -86,11 +92,35 @@ HTML_UI = """<!DOCTYPE html>
     }
     .header {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
       padding-bottom: 10px;
       border-bottom: 1px solid var(--border);
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .icon-btn:hover {
+      background: var(--muted);
+      border-color: #CBD5E1;
     }
     .title-group {
       display: flex;
@@ -312,6 +342,151 @@ HTML_UI = """<!DOCTYPE html>
       white-space: nowrap;
     }
     .danger-btn:hover { background: var(--danger-hover); }
+    .llm-pill {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--sub);
+    }
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 470px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.15);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .modal-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .preset-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .preset-btn:hover {
+      border-color: var(--primary-border);
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .form-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .form-hint {
+      font-size: 11px;
+      color: var(--sub);
+    }
+    .form-input, .form-select {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--text);
+      padding: 7px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .form-input:focus, .form-select:focus {
+      border-color: var(--primary);
+      background: var(--surface);
+    }
+    .input-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .mini-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--sub);
+      font-family: inherit;
+      font-size: 11px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mini-btn:hover { color: var(--text); background: var(--muted); }
+    .notice-box {
+      display: none;
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .notice-box.open { display: block; }
+    .notice-box.ok { background: var(--success-soft); color: var(--success); border: 1px solid #A7F3D0; }
+    .notice-box.err { background: #FEF2F2; color: var(--danger); border: 1px solid #FECACA; }
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .modal-actions-right {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-save {
+      border: none;
+      border-radius: 7px;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 14px;
+      cursor: pointer;
+    }
+    .btn-save:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-save:disabled, .mini-btn:disabled { opacity: 0.6; cursor: not-allowed; }
   </style>
 </head>
 <body>
@@ -321,7 +496,10 @@ HTML_UI = """<!DOCTYPE html>
         <h1 class="title">下班归档</h1>
         <span id="catchup-badge" class="badge" style="display:none;">早安补跑</span>
       </div>
-      <span id="last-run" class="last-run">上次归档：读取中</span>
+      <div class="header-right">
+        <span id="last-run" class="last-run">上次归档：读取中</span>
+        <button type="button" class="icon-btn" onclick="openLlmModal()">模型设置</button>
+      </div>
     </header>
 
     <section class="card">
@@ -329,6 +507,7 @@ HTML_UI = """<!DOCTYPE html>
         <span id="groups-summary" class="muted-text">已自动识别核心群：0 个</span>
         <button id="toggle-groups" type="button" class="link-btn" onclick="toggleGroups()">展开明细</button>
       </div>
+      <div id="llm-summary" class="llm-pill">当前模型通道：读取中</div>
       <div id="groups-box" class="groups-box"></div>
     </section>
 
@@ -359,6 +538,82 @@ HTML_UI = """<!DOCTYPE html>
     <div id="footer-actions" class="footer-actions">
       <button id="open-board-btn" type="button" class="secondary-btn" onclick="openBoard()">打开云端早会与待办看板</button>
       <button id="cancel-power-btn" type="button" class="danger-btn" style="display:none;" onclick="cancelPower()">取消关机</button>
+    </div>
+  </div>
+
+  <div id="llm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="llm-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="llm-modal-title" class="modal-title">模型与中转站设置（写入本地 config.json）</h2>
+        <button type="button" class="link-btn" onclick="closeLlmModal()">关闭</button>
+      </div>
+
+      <div class="form-group">
+        <span class="form-label">常用接口预设（点击快速填充地址与推荐模型）</span>
+        <div class="preset-row">
+          <button type="button" class="preset-btn" onclick="applyPreset('relay')">自定义中转站</button>
+          <button type="button" class="preset-btn" onclick="applyPreset('deepseek')">DeepSeek</button>
+          <button type="button" class="preset-btn" onclick="applyPreset('openai')">OpenAI 官方</button>
+          <button type="button" class="preset-btn" onclick="applyPreset('openrouter')">OpenRouter</button>
+          <button type="button" class="preset-btn" onclick="applyPreset('siliconflow')">硅基流动</button>
+          <button type="button" class="preset-btn" onclick="applyPreset('qwen')">通义千问</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="llm-provider">调用优先级 / 模式</label>
+        <select id="llm-provider" class="form-select">
+          <option value="auto">自动（中转站/OpenAI 兼容优先，失败依次回退）</option>
+          <option value="openai_compatible">仅使用中转站 / OpenAI 兼容 API</option>
+          <option value="claude_cli">仅使用本地 claude CLI</option>
+          <option value="rule">仅使用本地规则提取（不调用大模型）</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="llm-api-base">接口地址 Base URL</label>
+        <input id="llm-api-base" class="form-input" type="text" placeholder="例如 https://your-relay.com/v1" />
+        <span class="form-hint">支持填写根域名或 /v1 地址，请求时会自动补全 /v1/chat/completions</span>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="llm-api-key">API Key（仅保存在本机 config.json）</label>
+        <div class="input-row">
+          <input id="llm-api-key" class="form-input" type="password" placeholder="输入新的 API Key；留空则保留已保存密钥" autocomplete="off" />
+          <button id="toggle-key-btn" type="button" class="mini-btn" onclick="toggleKeyVisible()">显示</button>
+          <button id="clear-key-btn" type="button" class="mini-btn" style="display:none;" onclick="markClearKey()">清空已存</button>
+        </div>
+        <span id="llm-key-status" class="form-hint">读取中...</span>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="llm-model">模型名称（Model）</label>
+        <input id="llm-model" class="form-input" type="text" list="llm-model-list" placeholder="例如 gpt-4o-mini、deepseek-chat、claude-sonnet-4-20250514" />
+        <datalist id="llm-model-list">
+          <option value="deepseek-chat"></option>
+          <option value="gpt-4o-mini"></option>
+          <option value="gpt-4.1-mini"></option>
+          <option value="claude-sonnet-4-20250514"></option>
+          <option value="claude-3-5-haiku-20241022"></option>
+          <option value="Qwen/Qwen2.5-72B-Instruct"></option>
+          <option value="qwen-plus"></option>
+        </datalist>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="llm-timeout">请求超时（秒，5-180）</label>
+        <input id="llm-timeout" class="form-input" type="number" min="5" max="180" value="45" />
+      </div>
+
+      <div id="llm-notice" class="notice-box"></div>
+
+      <div class="modal-actions">
+        <button id="test-llm-btn" type="button" class="mini-btn" onclick="testLlmSettings()">测试连接</button>
+        <div class="modal-actions-right">
+          <button type="button" class="mini-btn" onclick="closeLlmModal()">取消</button>
+          <button id="save-llm-btn" type="button" class="btn-save" onclick="saveLlmSettings()">保存配置</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -395,6 +650,9 @@ HTML_UI = """<!DOCTYPE html>
 
         document.getElementById('catchup-badge').style.display = data.catchup ? 'inline-block' : 'none';
         document.getElementById('last-run').textContent = '上次归档：' + (data.last_run_display || '暂无');
+        if (data.llm_summary) {
+          document.getElementById('llm-summary').textContent = '模型通道：' + data.llm_summary;
+        }
 
         const groups = data.core_groups || [];
         document.getElementById('groups-summary').textContent = '已自动识别核心群：' + groups.length + ' 个';
@@ -468,6 +726,184 @@ HTML_UI = """<!DOCTYPE html>
       await refreshState();
     }
 
+    const LLM_PRESETS = {
+      relay: { apiBase: '', model: 'gpt-4o-mini', placeholder: 'https://your-relay.com/v1' },
+      deepseek: { apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+      openai: { apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+      openrouter: { apiBase: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+      siliconflow: { apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-72B-Instruct' },
+      qwen: { apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' }
+    };
+
+    let llmClearRequested = false;
+    let llmHasSavedKey = false;
+    let llmMaskedKey = '';
+    let llmEnvSource = '';
+
+    function showLlmNotice(ok, text) {
+      const box = document.getElementById('llm-notice');
+      box.textContent = text || '';
+      box.className = 'notice-box open ' + (ok ? 'ok' : 'err');
+    }
+
+    function clearLlmNotice() {
+      const box = document.getElementById('llm-notice');
+      box.className = 'notice-box';
+      box.textContent = '';
+    }
+
+    function renderKeyStatus() {
+      const el = document.getElementById('llm-key-status');
+      const clearBtn = document.getElementById('clear-key-btn');
+      if (llmClearRequested) {
+        el.textContent = '将在保存后清空本地已存 API Key';
+        clearBtn.style.display = 'none';
+      } else if (llmHasSavedKey) {
+        el.textContent = '当前已保存在本地 config.json：' + llmMaskedKey + '（输入框留空则继续保留）';
+        clearBtn.style.display = 'inline-block';
+      } else if (llmEnvSource) {
+        el.textContent = '本地 config.json 未配置，当前将使用环境变量（' + llmEnvSource + '）';
+        clearBtn.style.display = 'none';
+      } else {
+        el.textContent = '尚未配置 API Key';
+        clearBtn.style.display = 'none';
+      }
+    }
+
+    function applyPreset(name) {
+      const preset = LLM_PRESETS[name];
+      if (!preset) return;
+      document.getElementById('llm-provider').value = 'auto';
+      const baseEl = document.getElementById('llm-api-base');
+      if (preset.placeholder) {
+        baseEl.placeholder = preset.placeholder;
+      }
+      baseEl.value = preset.apiBase;
+      if (preset.model) {
+        document.getElementById('llm-model').value = preset.model;
+      }
+      clearLlmNotice();
+    }
+
+    function toggleKeyVisible() {
+      const inp = document.getElementById('llm-api-key');
+      const btn = document.getElementById('toggle-key-btn');
+      const nextType = inp.type === 'password' ? 'text' : 'password';
+      inp.type = nextType;
+      btn.textContent = nextType === 'text' ? '隐藏' : '显示';
+    }
+
+    function markClearKey() {
+      llmClearRequested = true;
+      document.getElementById('llm-api-key').value = '';
+      renderKeyStatus();
+    }
+
+    async function openLlmModal() {
+      clearLlmNotice();
+      llmClearRequested = false;
+      const keyInp = document.getElementById('llm-api-key');
+      keyInp.value = '';
+      keyInp.type = 'password';
+      document.getElementById('toggle-key-btn').textContent = '显示';
+      document.getElementById('llm-modal').classList.add('open');
+      try {
+        const res = await fetch('/api/llm-config');
+        if (!res.ok) throw new Error('读取失败');
+        const data = await res.json();
+        document.getElementById('llm-provider').value = data.provider || 'auto';
+        document.getElementById('llm-api-base').value = data.api_base || '';
+        document.getElementById('llm-model').value = data.model || '';
+        document.getElementById('llm-timeout').value = String(data.timeout_sec || 45);
+        llmHasSavedKey = !!data.has_api_key;
+        llmMaskedKey = data.api_key_masked || '';
+        llmEnvSource = data.env_key_source || '';
+        renderKeyStatus();
+      } catch (e) {
+        showLlmNotice(false, '读取配置失败：' + (e.message || e));
+      }
+    }
+
+    function closeLlmModal() {
+      document.getElementById('llm-modal').classList.remove('open');
+    }
+
+    async function testLlmSettings() {
+      const btn = document.getElementById('test-llm-btn');
+      btn.disabled = true;
+      btn.textContent = '测试中...';
+      clearLlmNotice();
+      try {
+        const res = await fetch('/api/llm-config/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            api_base: document.getElementById('llm-api-base').value.trim(),
+            api_key: document.getElementById('llm-api-key').value.trim(),
+            model: document.getElementById('llm-model').value.trim(),
+            timeout_sec: Number(document.getElementById('llm-timeout').value || 45)
+          })
+        });
+        const data = await res.json();
+        showLlmNotice(!!data.ok, data.message || (data.ok ? '连接成功' : '连接失败'));
+      } catch (e) {
+        showLlmNotice(false, '请求测试接口失败：' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '测试连接';
+      }
+    }
+
+    async function saveLlmSettings() {
+      const btn = document.getElementById('save-llm-btn');
+      btn.disabled = true;
+      btn.textContent = '保存中...';
+      clearLlmNotice();
+      try {
+        const keyVal = document.getElementById('llm-api-key').value.trim();
+        const res = await fetch('/api/llm-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: document.getElementById('llm-provider').value,
+            api_base: document.getElementById('llm-api-base').value.trim(),
+            api_key: keyVal,
+            clear_api_key: llmClearRequested && !keyVal,
+            model: document.getElementById('llm-model').value.trim(),
+            timeout_sec: Number(document.getElementById('llm-timeout').value || 45)
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showLlmNotice(false, data.error || '保存配置失败');
+          return;
+        }
+        llmClearRequested = false;
+        llmHasSavedKey = !!data.has_api_key;
+        llmMaskedKey = data.api_key_masked || '';
+        llmEnvSource = data.env_key_source || '';
+        document.getElementById('llm-api-key').value = '';
+        renderKeyStatus();
+        showLlmNotice(true, '已保存到本地 config.json（' + (data.effective_summary || '生效中') + '）');
+        await refreshState();
+      } catch (e) {
+        showLlmNotice(false, '保存失败：' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '保存配置';
+      }
+    }
+
+    document.getElementById('llm-modal').addEventListener('click', function (e) {
+      if (e.target === this) closeLlmModal();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && document.getElementById('llm-modal').classList.contains('open')) {
+        closeLlmModal();
+      }
+    });
+
     document.getElementById('standup-note').addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         startRun();
@@ -493,6 +929,51 @@ HTML_UI = """<!DOCTYPE html>
 </body>
 </html>
 """
+
+
+def _build_llm_summary(cfg: dict[str, Any]) -> str:
+    llm_cfg = cfg.get("llm") if isinstance(cfg.get("llm"), dict) else {}
+    provider = str(llm_cfg.get("provider") or "auto").strip() or "auto"
+    if provider == "rule":
+        return "纯规则提取"
+    if provider == "claude_cli":
+        return "claude CLI"
+    resolved = resolve_openai_compatible_config(cfg)
+    if resolved["api_key"]:
+        model_label = resolved["model"] or "默认模型"
+        return f"OpenAI 兼容 API · {model_label}"
+    if provider == "openai_compatible":
+        return "OpenAI 兼容 API（未配 Key）"
+    return "自动探测（未配置 Key，回退 claude CLI / 规则）"
+
+
+def _get_llm_config_payload(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    cfg_data = cfg if cfg is not None else load_config()
+    llm_cfg = cfg_data.get("llm") if isinstance(cfg_data.get("llm"), dict) else {}
+    raw_provider = str(llm_cfg.get("provider") or "auto").strip() or "auto"
+    if raw_provider == "env_api":
+        raw_provider = "openai_compatible"
+    if raw_provider not in LLM_PROVIDERS:
+        raw_provider = "auto"
+
+    local_key = str(llm_cfg.get("api_key") or "").strip()
+    resolved = resolve_openai_compatible_config(cfg_data)
+    env_source = resolved["key_source"] if str(resolved["key_source"]).startswith("env:") else ""
+    try:
+        timeout_sec = max(5, min(180, int(llm_cfg.get("timeout_sec") or 45)))
+    except (TypeError, ValueError):
+        timeout_sec = 45
+
+    return {
+        "provider": raw_provider,
+        "api_base": str(llm_cfg.get("api_base") or "").strip(),
+        "model": str(llm_cfg.get("model") or "").strip(),
+        "timeout_sec": timeout_sec,
+        "has_api_key": bool(local_key),
+        "api_key_masked": mask_api_key(local_key),
+        "env_key_source": env_source,
+        "effective_summary": _build_llm_summary(cfg_data),
+    }
 
 
 class AppRuntimeState:
@@ -542,6 +1023,7 @@ class AppRuntimeState:
                 "last_run_display": state.get("last_run_display", ""),
                 "core_groups": state.get("core_groups", []),
                 "feishu_app_url": cfg.get("outputs", {}).get("feishu_app_url", ""),
+                "llm_summary": _build_llm_summary(cfg),
             }
 
     def start(self, standup_note: str, power_mode: str) -> bool:
@@ -671,6 +1153,10 @@ def _make_handler(runtime: AppRuntimeState):
                 self._send_json(runtime.snapshot())
                 return
 
+            if self.path == "/api/llm-config":
+                self._send_json(_get_llm_config_payload())
+                return
+
             self.send_response(HTTPStatus.NOT_FOUND)
             self.end_headers()
 
@@ -707,6 +1193,57 @@ def _make_handler(runtime: AppRuntimeState):
                     if not runtime.running and runtime.countdown_sec == 0:
                         runtime.should_exit = True
                 self._send_json({"ok": True})
+                return
+
+            if self.path == "/api/llm-config":
+                provider = str(body.get("provider") or "auto").strip()
+                if provider not in LLM_PROVIDERS:
+                    self._send_json({"error": "不支持的调用模式"}, status=400)
+                    return
+                api_base = str(body.get("api_base") or "").strip()
+                if api_base and not api_base.startswith(("http://", "https://")):
+                    self._send_json({"error": "接口地址需以 http:// 或 https:// 开头"}, status=400)
+                    return
+                model = str(body.get("model") or "").strip()
+                api_key = str(body.get("api_key") or "").strip()
+                clear_api_key = bool(body.get("clear_api_key"))
+                try:
+                    timeout_sec = max(5, min(180, int(body.get("timeout_sec") or 45)))
+                except (TypeError, ValueError):
+                    timeout_sec = 45
+
+                cfg = load_config()
+                llm_cfg = dict(cfg.get("llm") or {})
+                llm_cfg["provider"] = provider
+                llm_cfg["api_base"] = api_base
+                llm_cfg["model"] = model
+                llm_cfg["timeout_sec"] = timeout_sec
+                if clear_api_key and not api_key:
+                    llm_cfg["api_key"] = ""
+                elif api_key:
+                    llm_cfg["api_key"] = api_key
+                cfg["llm"] = llm_cfg
+                save_config(cfg)
+                self._send_json(_get_llm_config_payload(cfg))
+                return
+
+            if self.path == "/api/llm-config/test":
+                cfg = load_config()
+                resolved = resolve_openai_compatible_config(cfg)
+                api_base = str(body.get("api_base") or "").strip() or resolved["api_base"]
+                api_key = str(body.get("api_key") or "").strip() or resolved["api_key"]
+                model = str(body.get("model") or "").strip() or resolved["model"]
+                try:
+                    timeout_sec = max(5, min(60, int(body.get("timeout_sec") or 15)))
+                except (TypeError, ValueError):
+                    timeout_sec = 15
+                res = test_llm_connection(
+                    api_base=api_base,
+                    api_key=api_key,
+                    model=model,
+                    timeout_sec=min(timeout_sec, 20),
+                )
+                self._send_json(res)
                 return
 
             self.send_response(HTTPStatus.NOT_FOUND)
@@ -776,7 +1313,12 @@ def _run_smoke_check() -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5) as resp:
             assert resp.status == 200
             st = json.loads(resp.read().decode("utf-8"))
-            assert "core_groups" in st and "last_run_display" in st
+            assert "core_groups" in st and "last_run_display" in st and "llm_summary" in st
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/llm-config", timeout=5) as resp:
+            assert resp.status == 200
+            llm_st = json.loads(resp.read().decode("utf-8"))
+            assert "provider" in llm_st and "has_api_key" in llm_st and "api_key_masked" in llm_st
+            assert "api_key" not in llm_st
     finally:
         server.shutdown()
         server.server_close()
