@@ -253,6 +253,24 @@ export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 export const isLlmProvider = (v: string): v is LlmProvider =>
   (LLM_PROVIDERS as readonly string[]).includes(v);
 
+export interface LlmSiteDto {
+  id: string;
+  name: string;
+  apiBase: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+}
+
+export interface UpsertLlmSiteRequest {
+  id: string;
+  name: string;
+  apiBase: string;
+  model?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
 export interface LlmConfigDto {
   provider: LlmProvider;
   apiBase: string;
@@ -261,6 +279,8 @@ export interface LlmConfigDto {
   hasApiKey: boolean;
   apiKeyMasked: string;
   updatedAt: string;
+  activeSiteId: string;
+  customSites: LlmSiteDto[];
 }
 
 export interface UpdateLlmConfigRequest {
@@ -270,13 +290,31 @@ export interface UpdateLlmConfigRequest {
   clearApiKey?: boolean;
   model?: string;
   timeoutSec?: number;
+  activeSiteId?: string;
+  customSites?: UpsertLlmSiteRequest[];
 }
 
 export interface TestLlmConfigRequest {
   apiBase?: string;
   apiKey?: string;
+  siteId?: string;
   model?: string;
   timeoutSec?: number;
+}
+
+export interface FetchLlmModelsRequest {
+  apiBase?: string;
+  apiKey?: string;
+  siteId?: string;
+  timeoutSec?: number;
+}
+
+export interface FetchLlmModelsResponse {
+  ok: boolean;
+  models: string[];
+  endpoint: string;
+  latencyMs: number;
+  message: string;
 }
 
 export interface TestLlmConfigResponse {

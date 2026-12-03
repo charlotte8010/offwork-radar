@@ -69,6 +69,22 @@ def normalize_chat_completions_url(api_base: str) -> str:
     return f"{raw}/chat/completions"
 
 
+def normalize_models_url(api_base: str) -> str:
+    """Normalize an OpenAI-compatible base URL or relay endpoint to /models."""
+    raw = str(api_base or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if raw.endswith("/chat/completions"):
+        raw = raw[: -len("/chat/completions")].rstrip("/")
+    if raw.endswith("/models"):
+        return raw
+    parsed = urllib.parse.urlparse(raw)
+    path = (parsed.path or "").rstrip("/")
+    if not path:
+        return f"{raw}/v1/models"
+    return f"{raw}/models"
+
+
 def resolve_openai_compatible_config(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Resolve effective OpenAI-compatible config (local config > env vars)."""
     llm_cfg = (cfg or {}).get("llm") if isinstance(cfg, dict) else {}
@@ -937,6 +953,87 @@ def test_llm_connection(
             "model": clean_model,
             "reply": "",
             "message": f"连接失败（{latency_ms} ms）：{_sanitize_error(exc, clean_key)}",
+        }
+
+
+def fetch_llm_models(
+    api_base: str,
+    api_key: str = "",
+    timeout_sec: int = 15,
+) -> dict[str, Any]:
+    """Fetch available model IDs from an OpenAI-compatible /models endpoint."""
+    clean_base = str(api_base or "").strip()
+    clean_key = str(api_key or "").strip()
+    endpoint = normalize_models_url(clean_base)
+
+    if not endpoint or not endpoint.startswith(("http://", "https://")):
+        return {
+            "ok": False,
+            "models": [],
+            "endpoint": endpoint,
+            "latency_ms": 0,
+            "message": "接口地址需以 http:// 或 https:// 开头",
+        }
+
+    headers = {"User-Agent": "OffworkRadar/1.0", "Accept": "application/json"}
+    if clean_key:
+        headers["Authorization"] = f"Bearer {clean_key}"
+
+    safe_timeout = max(3, min(60, int(timeout_sec or 15)))
+    req = urllib.request.Request(endpoint, headers=headers, method="GET")
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=safe_timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            payload = json.loads(raw)
+
+            raw_items: list[Any] = []
+            if isinstance(payload, list):
+                raw_items = payload
+            elif isinstance(payload, dict):
+                if isinstance(payload.get("data"), list):
+                    raw_items = payload["data"]
+                elif isinstance(payload.get("models"), list):
+                    raw_items = payload["models"]
+
+            seen: set[str] = set()
+            models: list[str] = []
+            for entry in raw_items:
+                mid = ""
+                if isinstance(entry, str):
+                    mid = entry.strip()
+                elif isinstance(entry, dict):
+                    mid = str(entry.get("id") or entry.get("name") or "").strip()
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    models.append(mid)
+                    if len(models) >= 500:
+                        break
+
+            if not models:
+                return {
+                    "ok": False,
+                    "models": [],
+                    "endpoint": endpoint,
+                    "latency_ms": latency_ms,
+                    "message": f"接口已响应（{latency_ms} ms），但未返回可用模型列表（可手动填写模型名）",
+                }
+            return {
+                "ok": True,
+                "models": models,
+                "endpoint": endpoint,
+                "latency_ms": latency_ms,
+                "message": f"成功拉取 {len(models)} 个模型（{latency_ms} ms）",
+            }
+    except Exception as exc:
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "models": [],
+            "endpoint": endpoint,
+            "latency_ms": latency_ms,
+            "message": f"拉取模型失败（{latency_ms} ms）：{_sanitize_error(exc, clean_key)}",
         }
 
 

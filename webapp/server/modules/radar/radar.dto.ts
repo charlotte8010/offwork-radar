@@ -21,6 +21,7 @@ import {
   CreateRadarItemRequest,
   CreateTopicLogRequest,
   CreateTopicRequest,
+  FetchLlmModelsRequest,
   LLM_PROVIDERS,
   MergeTopicRequest,
   RADAR_PRIORITIES,
@@ -37,6 +38,7 @@ import {
   UpdateRadarItemRequest,
   UpdateTopicLogRequest,
   UpdateTopicRequest,
+  UpsertLlmSiteRequest,
 } from '@shared/api.interface';
 
 export class RadarImageRefDto implements RadarImageRef {
@@ -421,6 +423,38 @@ export class UpdateTopicLogDto implements UpdateTopicLogRequest {
   content?: string;
 }
 
+export class UpsertLlmSiteDto implements UpsertLlmSiteRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  id!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(48)
+  name!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(300)
+  apiBase!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  model?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiKey?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  clearApiKey?: boolean;
+}
+
 export class UpdateLlmConfigDto implements UpdateLlmConfigRequest {
   @IsOptional()
   @IsString()
@@ -453,6 +487,18 @@ export class UpdateLlmConfigDto implements UpdateLlmConfigRequest {
   @Min(5)
   @Max(180)
   timeoutSec?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  activeSiteId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => UpsertLlmSiteDto)
+  customSites?: UpsertLlmSiteDto[];
 }
 
 export class TestLlmConfigDto implements TestLlmConfigRequest {
@@ -468,8 +514,37 @@ export class TestLlmConfigDto implements TestLlmConfigRequest {
 
   @IsOptional()
   @IsString()
+  @MaxLength(64)
+  siteId?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(160)
   model?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(5)
+  @Max(180)
+  timeoutSec?: number;
+}
+
+export class FetchLlmModelsDto implements FetchLlmModelsRequest {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiBase?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  siteId?: string;
 
   @IsOptional()
   @Type(() => Number)

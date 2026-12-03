@@ -11,6 +11,8 @@ import type {
   DeleteRadarItemResponse,
   DeleteTopicLogResponse,
   DeleteTopicResponse,
+  FetchLlmModelsRequest,
+  FetchLlmModelsResponse,
   LlmConfigDto,
   MergeTopicRequest,
   RadarItemDto,
@@ -322,6 +324,22 @@ export async function testLlmConfig(payload: TestLlmConfigRequest): Promise<Test
     return res.data;
   } catch (error) {
     logger.error('测试模型连接失败', error);
+    throw error;
+  }
+}
+
+export async function fetchLlmModels(
+  payload: FetchLlmModelsRequest,
+): Promise<FetchLlmModelsResponse> {
+  try {
+    const res = await axiosForBackend<FetchLlmModelsResponse>({
+      url: '/api/radar/llm-config/models',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('拉取模型列表失败', error);
     throw error;
   }
 }

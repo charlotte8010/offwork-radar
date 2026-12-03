@@ -20,6 +20,7 @@ import webbrowser
 
 from analyzer import (
     LLM_PROVIDERS,
+    fetch_llm_models,
     mask_api_key,
     resolve_openai_compatible_config,
     test_llm_connection,
@@ -390,20 +391,107 @@ HTML_UI = """<!DOCTYPE html>
       flex-wrap: wrap;
       gap: 6px;
     }
-    .preset-btn {
+    .preset-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       border: 1px solid var(--border);
       background: var(--bg);
       color: var(--text);
+      border-radius: 6px;
+      font-size: 11px;
+    }
+    .preset-chip.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .preset-btn {
+      border: none;
+      background: transparent;
+      color: inherit;
       font-family: inherit;
       font-size: 11px;
+      font-weight: inherit;
       padding: 4px 8px;
+      cursor: pointer;
+    }
+    .chip-del {
+      border: none;
+      background: transparent;
+      color: var(--sub);
+      font-size: 11px;
+      line-height: 1;
+      padding: 3px 6px 3px 0;
+      cursor: pointer;
+    }
+    .chip-del:hover { color: var(--danger); }
+    .preset-add-btn {
+      border: 1px dashed var(--primary-border);
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 9px;
       border-radius: 6px;
       cursor: pointer;
     }
-    .preset-btn:hover {
+    .preset-add-btn:hover { background: #DBEAFE; }
+    .sub-card {
+      display: none;
+      margin-top: 6px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      flex-direction: column;
+      gap: 7px;
+    }
+    .sub-card.open { display: flex; }
+    .sub-card-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .models-panel {
+      display: none;
+      margin-top: 6px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      flex-direction: column;
+      gap: 6px;
+    }
+    .models-panel.open { display: flex; }
+    .models-list {
+      max-height: 120px;
+      overflow-y: auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .model-chip {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .model-chip:hover {
       border-color: var(--primary-border);
+      color: var(--primary);
+    }
+    .model-chip.active {
+      border-color: var(--primary);
       background: var(--primary-soft);
       color: var(--primary);
+      font-weight: 600;
     }
     .form-group {
       display: flex;
@@ -549,14 +637,22 @@ HTML_UI = """<!DOCTYPE html>
       </div>
 
       <div class="form-group">
-        <span class="form-label">常用接口预设（点击快速填充地址与推荐模型）</span>
-        <div class="preset-row">
-          <button type="button" class="preset-btn" onclick="applyPreset('relay')">自定义中转站</button>
-          <button type="button" class="preset-btn" onclick="applyPreset('deepseek')">DeepSeek</button>
-          <button type="button" class="preset-btn" onclick="applyPreset('openai')">OpenAI 官方</button>
-          <button type="button" class="preset-btn" onclick="applyPreset('openrouter')">OpenRouter</button>
-          <button type="button" class="preset-btn" onclick="applyPreset('siliconflow')">硅基流动</button>
-          <button type="button" class="preset-btn" onclick="applyPreset('qwen')">通义千问</button>
+        <span class="form-label">站点列表（选择预设或点 + 自定义添加个人中转站）</span>
+        <div id="site-list-row" class="preset-row"></div>
+        <div id="custom-site-form" class="sub-card">
+          <div class="field-head" style="margin-bottom:0;">
+            <span class="form-label">新增自定义站点</span>
+            <button type="button" class="link-btn" onclick="toggleAddSiteForm(false)">收起</button>
+          </div>
+          <div class="sub-card-grid">
+            <input id="new-site-name" class="form-input" type="text" placeholder="站点名称，如 我的中转站" />
+            <input id="new-site-model" class="form-input" type="text" placeholder="默认模型（选填）" />
+          </div>
+          <input id="new-site-base" class="form-input" type="text" placeholder="接口地址 Base URL，如 https://your-relay.com/v1" />
+          <div class="input-row">
+            <input id="new-site-key" class="form-input" type="password" placeholder="API Key（选填，也可添加后再填）" autocomplete="off" />
+            <button type="button" class="btn-save" onclick="addCustomSite()">添加到列表</button>
+          </div>
         </div>
       </div>
 
@@ -588,7 +684,17 @@ HTML_UI = """<!DOCTYPE html>
 
       <div class="form-group">
         <label class="form-label" for="llm-model">模型名称（Model）</label>
-        <input id="llm-model" class="form-input" type="text" list="llm-model-list" placeholder="例如 gpt-4o-mini、deepseek-chat、claude-sonnet-4-20250514" />
+        <div class="input-row">
+          <input id="llm-model" class="form-input" type="text" list="llm-model-list" placeholder="例如 gpt-4o-mini、deepseek-chat、claude-sonnet-4-20250514" />
+          <button id="fetch-models-btn" type="button" class="mini-btn" onclick="fetchLlmModels()">拉取模型</button>
+        </div>
+        <div id="fetched-models-panel" class="models-panel">
+          <div class="input-row">
+            <input id="model-filter-input" class="form-input" type="text" placeholder="输入关键词筛选已拉取模型，点击下方即可选用" oninput="renderFetchedModels()" />
+            <button type="button" class="mini-btn" onclick="closeModelsPanel()">收起</button>
+          </div>
+          <div id="fetched-models-list" class="models-list"></div>
+        </div>
         <datalist id="llm-model-list">
           <option value="deepseek-chat"></option>
           <option value="gpt-4o-mini"></option>
@@ -726,19 +832,21 @@ HTML_UI = """<!DOCTYPE html>
       await refreshState();
     }
 
-    const LLM_PRESETS = {
-      relay: { apiBase: '', model: 'gpt-4o-mini', placeholder: 'https://your-relay.com/v1' },
-      deepseek: { apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-      openai: { apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-      openrouter: { apiBase: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
-      siliconflow: { apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-72B-Instruct' },
-      qwen: { apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' }
-    };
+    const BUILTIN_SITES = [
+      { id: 'deepseek', name: 'DeepSeek', apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+      { id: 'openai', name: 'OpenAI 官方', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+      { id: 'openrouter', name: 'OpenRouter', apiBase: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+      { id: 'siliconflow', name: '硅基流动', apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-72B-Instruct' },
+      { id: 'qwen', name: '通义千问', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' }
+    ];
 
+    let llmCustomSites = [];
+    let llmActiveSiteId = '';
     let llmClearRequested = false;
     let llmHasSavedKey = false;
     let llmMaskedKey = '';
     let llmEnvSource = '';
+    let llmFetchedModels = [];
 
     function showLlmNotice(ok, text) {
       const box = document.getElementById('llm-notice');
@@ -752,11 +860,115 @@ HTML_UI = """<!DOCTYPE html>
       box.textContent = '';
     }
 
+    function getActiveCustomSite() {
+      return llmCustomSites.find(s => s.id === llmActiveSiteId) || null;
+    }
+
+    function renderSiteList() {
+      const container = document.getElementById('site-list-row');
+      let html = '';
+      BUILTIN_SITES.forEach(s => {
+        const cls = llmActiveSiteId === s.id ? 'preset-chip active' : 'preset-chip';
+        html += '<span class="' + cls + '"><button type="button" class="preset-btn" onclick="selectBuiltinSite(\'' + esc(s.id) + '\')">' + esc(s.name) + '</button></span>';
+      });
+      llmCustomSites.forEach(s => {
+        const cls = llmActiveSiteId === s.id ? 'preset-chip active' : 'preset-chip';
+        html += '<span class="' + cls + '">'
+          + '<button type="button" class="preset-btn" onclick="selectCustomSite(\'' + esc(s.id) + '\')">' + esc(s.name) + '</button>'
+          + '<button type="button" class="chip-del" title="删除站点" onclick="deleteCustomSite(\'' + esc(s.id) + '\')">x</button>'
+          + '</span>';
+      });
+      html += '<button type="button" class="preset-add-btn" onclick="toggleAddSiteForm()">+ 自定义</button>';
+      container.innerHTML = html;
+    }
+
+    function toggleAddSiteForm(forceOpen) {
+      const el = document.getElementById('custom-site-form');
+      const open = typeof forceOpen === 'boolean' ? forceOpen : !el.classList.contains('open');
+      el.classList.toggle('open', open);
+    }
+
+    function selectBuiltinSite(id) {
+      const site = BUILTIN_SITES.find(s => s.id === id);
+      if (!site) return;
+      llmActiveSiteId = site.id;
+      document.getElementById('llm-provider').value = 'auto';
+      document.getElementById('llm-api-base').value = site.apiBase;
+      document.getElementById('llm-model').value = site.model;
+      llmFetchedModels = [];
+      closeModelsPanel();
+      renderSiteList();
+      clearLlmNotice();
+    }
+
+    function selectCustomSite(id) {
+      const site = llmCustomSites.find(s => s.id === id);
+      if (!site) return;
+      llmActiveSiteId = site.id;
+      llmClearRequested = false;
+      document.getElementById('llm-provider').value = 'auto';
+      document.getElementById('llm-api-base').value = site.api_base || '';
+      document.getElementById('llm-model').value = site.model || '';
+      document.getElementById('llm-api-key').value = '';
+      llmHasSavedKey = !!site.has_api_key;
+      llmMaskedKey = site.api_key_masked || '';
+      llmFetchedModels = [];
+      closeModelsPanel();
+      renderSiteList();
+      renderKeyStatus();
+      clearLlmNotice();
+    }
+
+    function addCustomSite() {
+      const name = document.getElementById('new-site-name').value.trim();
+      const apiBase = document.getElementById('new-site-base').value.trim();
+      const model = document.getElementById('new-site-model').value.trim();
+      const apiKey = document.getElementById('new-site-key').value.trim();
+      if (!name) {
+        showLlmNotice(false, '请填写自定义站点名称');
+        return;
+      }
+      if (!apiBase || !new RegExp('^https?://', 'i').test(apiBase)) {
+        showLlmNotice(false, '自定义站点接口地址需以 http:// 或 https:// 开头');
+        return;
+      }
+      const newSite = {
+        id: 'site_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        name: name,
+        api_base: apiBase,
+        model: model,
+        pending_api_key: apiKey,
+        has_api_key: !!apiKey,
+        api_key_masked: apiKey ? (apiKey.length <= 8 ? '****' : apiKey.slice(0, 4) + '...' + apiKey.slice(-4)) : '',
+        clear_api_key: false
+      };
+      llmCustomSites.push(newSite);
+      document.getElementById('new-site-name').value = '';
+      document.getElementById('new-site-base').value = '';
+      document.getElementById('new-site-model').value = '';
+      document.getElementById('new-site-key').value = '';
+      toggleAddSiteForm(false);
+      selectCustomSite(newSite.id);
+      if (apiKey) {
+        document.getElementById('llm-api-key').value = apiKey;
+      }
+      showLlmNotice(true, '已添加站点「' + name + '」，可拉取模型并点击保存配置');
+    }
+
+    function deleteCustomSite(id) {
+      llmCustomSites = llmCustomSites.filter(s => s.id !== id);
+      if (llmActiveSiteId === id) {
+        llmActiveSiteId = '';
+      }
+      renderSiteList();
+      clearLlmNotice();
+    }
+
     function renderKeyStatus() {
       const el = document.getElementById('llm-key-status');
       const clearBtn = document.getElementById('clear-key-btn');
       if (llmClearRequested) {
-        el.textContent = '将在保存后清空本地已存 API Key';
+        el.textContent = '将在保存后清空当前已存 API Key';
         clearBtn.style.display = 'none';
       } else if (llmHasSavedKey) {
         el.textContent = '当前已保存在本地 config.json：' + llmMaskedKey + '（输入框留空则继续保留）';
@@ -770,19 +982,65 @@ HTML_UI = """<!DOCTYPE html>
       }
     }
 
-    function applyPreset(name) {
-      const preset = LLM_PRESETS[name];
-      if (!preset) return;
-      document.getElementById('llm-provider').value = 'auto';
-      const baseEl = document.getElementById('llm-api-base');
-      if (preset.placeholder) {
-        baseEl.placeholder = preset.placeholder;
+    function renderFetchedModels() {
+      const panel = document.getElementById('fetched-models-panel');
+      const listEl = document.getElementById('fetched-models-list');
+      if (!llmFetchedModels.length) {
+        panel.classList.remove('open');
+        listEl.innerHTML = '';
+        return;
       }
-      baseEl.value = preset.apiBase;
-      if (preset.model) {
-        document.getElementById('llm-model').value = preset.model;
+      panel.classList.add('open');
+      const q = (document.getElementById('model-filter-input').value || '').trim().toLowerCase();
+      const curModel = (document.getElementById('llm-model').value || '').trim();
+      const matched = q ? llmFetchedModels.filter(m => m.toLowerCase().includes(q)) : llmFetchedModels;
+      if (!matched.length) {
+        listEl.innerHTML = '<span class="form-hint">没有匹配关键词的模型</span>';
+        return;
       }
+      listEl.innerHTML = matched.slice(0, 120).map(m => {
+        const cls = curModel === m ? 'model-chip active' : 'model-chip';
+        return '<button type="button" class="' + cls + '" onclick="pickFetchedModel(\'' + esc(m).replace(/'/g, '&#39;') + '\')">' + esc(m) + '</button>';
+      }).join('');
+    }
+
+    function pickFetchedModel(modelId) {
+      document.getElementById('llm-model').value = modelId;
+      renderFetchedModels();
+    }
+
+    function closeModelsPanel() {
+      document.getElementById('fetched-models-panel').classList.remove('open');
+    }
+
+    async function fetchLlmModels() {
+      const btn = document.getElementById('fetch-models-btn');
+      btn.disabled = true;
+      btn.textContent = '拉取中...';
       clearLlmNotice();
+      try {
+        const activeCustom = getActiveCustomSite();
+        const res = await fetch('/api/llm-config/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            api_base: document.getElementById('llm-api-base').value.trim(),
+            api_key: document.getElementById('llm-api-key').value.trim(),
+            site_id: activeCustom ? activeCustom.id : '',
+            timeout_sec: Number(document.getElementById('llm-timeout').value || 45)
+          })
+        });
+        const data = await res.json();
+        llmFetchedModels = Array.isArray(data.models) ? data.models : [];
+        document.getElementById('model-filter-input').value = '';
+        renderFetchedModels();
+        showLlmNotice(!!data.ok, data.message || (data.ok ? '拉取模型成功' : '拉取模型失败'));
+      } catch (e) {
+        showLlmNotice(false, '拉取模型请求失败：' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '拉取模型';
+      }
     }
 
     function toggleKeyVisible() {
@@ -795,13 +1053,21 @@ HTML_UI = """<!DOCTYPE html>
 
     function markClearKey() {
       llmClearRequested = true;
+      const activeCustom = getActiveCustomSite();
+      if (activeCustom) {
+        activeCustom.clear_api_key = true;
+        activeCustom.pending_api_key = '';
+      }
       document.getElementById('llm-api-key').value = '';
       renderKeyStatus();
     }
 
     async function openLlmModal() {
       clearLlmNotice();
+      toggleAddSiteForm(false);
       llmClearRequested = false;
+      llmFetchedModels = [];
+      closeModelsPanel();
       const keyInp = document.getElementById('llm-api-key');
       keyInp.value = '';
       keyInp.type = 'password';
@@ -815,9 +1081,12 @@ HTML_UI = """<!DOCTYPE html>
         document.getElementById('llm-api-base').value = data.api_base || '';
         document.getElementById('llm-model').value = data.model || '';
         document.getElementById('llm-timeout').value = String(data.timeout_sec || 45);
+        llmActiveSiteId = data.active_site_id || '';
+        llmCustomSites = Array.isArray(data.custom_sites) ? data.custom_sites : [];
         llmHasSavedKey = !!data.has_api_key;
         llmMaskedKey = data.api_key_masked || '';
         llmEnvSource = data.env_key_source || '';
+        renderSiteList();
         renderKeyStatus();
       } catch (e) {
         showLlmNotice(false, '读取配置失败：' + (e.message || e));
@@ -834,12 +1103,14 @@ HTML_UI = """<!DOCTYPE html>
       btn.textContent = '测试中...';
       clearLlmNotice();
       try {
+        const activeCustom = getActiveCustomSite();
         const res = await fetch('/api/llm-config/test', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             api_base: document.getElementById('llm-api-base').value.trim(),
             api_key: document.getElementById('llm-api-key').value.trim(),
+            site_id: activeCustom ? activeCustom.id : '',
             model: document.getElementById('llm-model').value.trim(),
             timeout_sec: Number(document.getElementById('llm-timeout').value || 45)
           })
@@ -861,16 +1132,31 @@ HTML_UI = """<!DOCTYPE html>
       clearLlmNotice();
       try {
         const keyVal = document.getElementById('llm-api-key').value.trim();
+        const curBase = document.getElementById('llm-api-base').value.trim();
+        const curModel = document.getElementById('llm-model').value.trim();
+        const sitesPayload = llmCustomSites.map(s => {
+          const isCurrent = s.id === llmActiveSiteId;
+          return {
+            id: s.id,
+            name: s.name,
+            api_base: isCurrent ? curBase : (s.api_base || ''),
+            model: isCurrent ? curModel : (s.model || ''),
+            api_key: isCurrent ? (keyVal || s.pending_api_key || '') : (s.pending_api_key || ''),
+            clear_api_key: isCurrent ? (llmClearRequested && !keyVal) : !!s.clear_api_key
+          };
+        });
         const res = await fetch('/api/llm-config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             provider: document.getElementById('llm-provider').value,
-            api_base: document.getElementById('llm-api-base').value.trim(),
+            api_base: curBase,
             api_key: keyVal,
             clear_api_key: llmClearRequested && !keyVal,
-            model: document.getElementById('llm-model').value.trim(),
-            timeout_sec: Number(document.getElementById('llm-timeout').value || 45)
+            model: curModel,
+            timeout_sec: Number(document.getElementById('llm-timeout').value || 45),
+            active_site_id: llmActiveSiteId,
+            custom_sites: sitesPayload
           })
         });
         const data = await res.json();
@@ -879,10 +1165,13 @@ HTML_UI = """<!DOCTYPE html>
           return;
         }
         llmClearRequested = false;
+        llmActiveSiteId = data.active_site_id || '';
+        llmCustomSites = Array.isArray(data.custom_sites) ? data.custom_sites : [];
         llmHasSavedKey = !!data.has_api_key;
         llmMaskedKey = data.api_key_masked || '';
         llmEnvSource = data.env_key_source || '';
         document.getElementById('llm-api-key').value = '';
+        renderSiteList();
         renderKeyStatus();
         showLlmNotice(true, '已保存到本地 config.json（' + (data.effective_summary || '生效中') + '）');
         await refreshState();
@@ -947,6 +1236,43 @@ def _build_llm_summary(cfg: dict[str, Any]) -> str:
     return "自动探测（未配置 Key，回退 claude CLI / 规则）"
 
 
+def _sanitize_custom_sites_raw(raw_sites: Any) -> list[dict[str, str]]:
+    if not isinstance(raw_sites, list):
+        return []
+    seen: set[str] = set()
+    result: list[dict[str, str]] = []
+    for item in raw_sites:
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("id") or "").strip()[:64]
+        name = str(item.get("name") or "").strip()[:48]
+        api_base = str(item.get("api_base") or "").strip()[:300]
+        if not sid or not name or not api_base or sid in seen:
+            continue
+        seen.add(sid)
+        result.append(
+            {
+                "id": sid,
+                "name": name,
+                "api_base": api_base,
+                "model": str(item.get("model") or "").strip()[:160],
+                "api_key": str(item.get("api_key") or "").strip()[:300],
+            }
+        )
+        if len(result) >= 30:
+            break
+    return result
+
+
+def _find_site_api_key(llm_cfg: dict[str, Any], site_id: str) -> str:
+    if not site_id:
+        return ""
+    for s in _sanitize_custom_sites_raw(llm_cfg.get("custom_sites")):
+        if s["id"] == site_id:
+            return s["api_key"]
+    return ""
+
+
 def _get_llm_config_payload(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg_data = cfg if cfg is not None else load_config()
     llm_cfg = cfg_data.get("llm") if isinstance(cfg_data.get("llm"), dict) else {}
@@ -955,6 +1281,19 @@ def _get_llm_config_payload(cfg: dict[str, Any] | None = None) -> dict[str, Any]
         raw_provider = "openai_compatible"
     if raw_provider not in LLM_PROVIDERS:
         raw_provider = "auto"
+
+    raw_sites = _sanitize_custom_sites_raw(llm_cfg.get("custom_sites"))
+    custom_sites_dto = [
+        {
+            "id": s["id"],
+            "name": s["name"],
+            "api_base": s["api_base"],
+            "model": s["model"],
+            "has_api_key": bool(s["api_key"]),
+            "api_key_masked": mask_api_key(s["api_key"]),
+        }
+        for s in raw_sites
+    ]
 
     local_key = str(llm_cfg.get("api_key") or "").strip()
     resolved = resolve_openai_compatible_config(cfg_data)
@@ -973,6 +1312,8 @@ def _get_llm_config_payload(cfg: dict[str, Any] | None = None) -> dict[str, Any]
         "api_key_masked": mask_api_key(local_key),
         "env_key_source": env_source,
         "effective_summary": _build_llm_summary(cfg_data),
+        "active_site_id": str(llm_cfg.get("active_site_id") or "").strip()[:64],
+        "custom_sites": custom_sites_dto,
     }
 
 
@@ -1207,6 +1548,7 @@ def _make_handler(runtime: AppRuntimeState):
                 model = str(body.get("model") or "").strip()
                 api_key = str(body.get("api_key") or "").strip()
                 clear_api_key = bool(body.get("clear_api_key"))
+                active_site_id = str(body.get("active_site_id") or "").strip()[:64]
                 try:
                     timeout_sec = max(5, min(180, int(body.get("timeout_sec") or 45)))
                 except (TypeError, ValueError):
@@ -1214,24 +1556,115 @@ def _make_handler(runtime: AppRuntimeState):
 
                 cfg = load_config()
                 llm_cfg = dict(cfg.get("llm") or {})
+                prev_sites = {
+                    s["id"]: s for s in _sanitize_custom_sites_raw(llm_cfg.get("custom_sites"))
+                }
+
+                if isinstance(body.get("custom_sites"), list):
+                    next_sites: list[dict[str, str]] = []
+                    seen_sids: set[str] = set()
+                    for raw_s in body["custom_sites"]:
+                        if not isinstance(raw_s, dict):
+                            continue
+                        sid = str(raw_s.get("id") or "").strip()[:64]
+                        sname = str(raw_s.get("name") or "").strip()[:48]
+                        sbase = str(raw_s.get("api_base") or "").strip()[:300]
+                        if not sid or not sname or not sbase or sid in seen_sids:
+                            continue
+                        if not sbase.startswith(("http://", "https://")):
+                            self._send_json({"error": f"站点「{sname}」地址需以 http:// 或 https:// 开头"}, status=400)
+                            return
+                        seen_sids.add(sid)
+                        smodel = str(raw_s.get("model") or "").strip()[:160]
+                        skey_in = str(raw_s.get("api_key") or "").strip()[:300]
+                        sclear = bool(raw_s.get("clear_api_key"))
+                        prev_skey = prev_sites.get(sid, {}).get("api_key", "")
+                        if sclear and not skey_in:
+                            skey_final = ""
+                        elif skey_in:
+                            skey_final = skey_in
+                        else:
+                            skey_final = prev_skey
+                        next_sites.append(
+                            {
+                                "id": sid,
+                                "name": sname,
+                                "api_base": sbase,
+                                "model": smodel,
+                                "api_key": skey_final,
+                            }
+                        )
+                        if len(next_sites) >= 30:
+                            break
+                    llm_cfg["custom_sites"] = next_sites
+                else:
+                    llm_cfg["custom_sites"] = list(prev_sites.values())
+
+                active_custom = next(
+                    (s for s in llm_cfg["custom_sites"] if s["id"] == active_site_id),
+                    None,
+                )
+                if active_custom:
+                    if api_base:
+                        active_custom["api_base"] = api_base
+                    if model:
+                        active_custom["model"] = model
+                    if clear_api_key and not api_key:
+                        active_custom["api_key"] = ""
+                    elif api_key:
+                        active_custom["api_key"] = api_key
+
                 llm_cfg["provider"] = provider
                 llm_cfg["api_base"] = api_base
                 llm_cfg["model"] = model
                 llm_cfg["timeout_sec"] = timeout_sec
+                llm_cfg["active_site_id"] = active_site_id
                 if clear_api_key and not api_key:
                     llm_cfg["api_key"] = ""
                 elif api_key:
                     llm_cfg["api_key"] = api_key
+                elif active_custom:
+                    llm_cfg["api_key"] = active_custom.get("api_key", "")
+
                 cfg["llm"] = llm_cfg
                 save_config(cfg)
                 self._send_json(_get_llm_config_payload(cfg))
                 return
 
+            if self.path == "/api/llm-config/models":
+                cfg = load_config()
+                llm_cfg = dict(cfg.get("llm") or {})
+                resolved = resolve_openai_compatible_config(cfg)
+                site_id = str(body.get("site_id") or "").strip()[:64]
+                api_base = str(body.get("api_base") or "").strip() or resolved["api_base"]
+                api_key = (
+                    str(body.get("api_key") or "").strip()
+                    or _find_site_api_key(llm_cfg, site_id)
+                    or resolved["api_key"]
+                )
+                try:
+                    timeout_sec = max(5, min(60, int(body.get("timeout_sec") or 15)))
+                except (TypeError, ValueError):
+                    timeout_sec = 15
+                res = fetch_llm_models(
+                    api_base=api_base,
+                    api_key=api_key,
+                    timeout_sec=min(timeout_sec, 20),
+                )
+                self._send_json(res)
+                return
+
             if self.path == "/api/llm-config/test":
                 cfg = load_config()
+                llm_cfg = dict(cfg.get("llm") or {})
                 resolved = resolve_openai_compatible_config(cfg)
+                site_id = str(body.get("site_id") or "").strip()[:64]
                 api_base = str(body.get("api_base") or "").strip() or resolved["api_base"]
-                api_key = str(body.get("api_key") or "").strip() or resolved["api_key"]
+                api_key = (
+                    str(body.get("api_key") or "").strip()
+                    or _find_site_api_key(llm_cfg, site_id)
+                    or resolved["api_key"]
+                )
                 model = str(body.get("model") or "").strip() or resolved["model"]
                 try:
                     timeout_sec = max(5, min(60, int(body.get("timeout_sec") or 15)))
@@ -1318,6 +1751,8 @@ def _run_smoke_check() -> None:
             assert resp.status == 200
             llm_st = json.loads(resp.read().decode("utf-8"))
             assert "provider" in llm_st and "has_api_key" in llm_st and "api_key_masked" in llm_st
+            assert "custom_sites" in llm_st and isinstance(llm_st["custom_sites"], list)
+            assert all("api_key" not in s for s in llm_st["custom_sites"])
             assert "api_key" not in llm_st
     finally:
         server.shutdown()

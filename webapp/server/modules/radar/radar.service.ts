@@ -9,8 +9,10 @@ import {
   DeleteRadarItemResponse,
   DeleteTopicLogResponse,
   DeleteTopicResponse,
+  FetchLlmModelsResponse,
   LlmConfigDto,
   LlmProvider,
+  LlmSiteDto,
   RadarImageRef,
   RadarItemDto,
   RadarMetaDto,
@@ -32,6 +34,7 @@ import {
   CreateRadarItemDto,
   CreateTopicDto,
   CreateTopicLogDto,
+  FetchLlmModelsDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
   TestLlmConfigDto,
@@ -1027,6 +1030,79 @@ export class RadarService {
     }
   }
 
+  private normalizeModelsUrl(apiBase: string): string {
+    let raw = apiBase.trim().replace(/\/+$/, '');
+    if (!raw) return '';
+    if (raw.endsWith('/chat/completions')) {
+      raw = raw.slice(0, -'/chat/completions'.length).replace(/\/+$/, '');
+    }
+    if (raw.endsWith('/models')) return raw;
+    try {
+      const parsed = new URL(raw);
+      const path = parsed.pathname.replace(/\/+$/, '');
+      if (!path) return `${raw}/v1/models`;
+      return `${raw}/models`;
+    } catch {
+      return `${raw}/models`;
+    }
+  }
+
+  private sanitizeRawSites(
+    rawSites: unknown,
+  ): Array<{ id: string; name: string; apiBase: string; model: string; apiKey: string }> {
+    if (!Array.isArray(rawSites)) return [];
+    const seen = new Set<string>();
+    const list: Array<{ id: string; name: string; apiBase: string; model: string; apiKey: string }> =
+      [];
+    for (const entry of rawSites) {
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as {
+        id?: unknown;
+        name?: unknown;
+        api_base?: unknown;
+        apiBase?: unknown;
+        model?: unknown;
+        api_key?: unknown;
+        apiKey?: unknown;
+      };
+      const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 64) : '';
+      const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 48) : '';
+      const rawBase =
+        typeof obj.apiBase === 'string'
+          ? obj.apiBase
+          : typeof obj.api_base === 'string'
+            ? obj.api_base
+            : '';
+      const apiBase = rawBase.trim().slice(0, 300);
+      if (!id || !name || !apiBase || seen.has(id)) continue;
+      seen.add(id);
+      const model = typeof obj.model === 'string' ? obj.model.trim().slice(0, 160) : '';
+      const rawKey =
+        typeof obj.apiKey === 'string'
+          ? obj.apiKey
+          : typeof obj.api_key === 'string'
+            ? obj.api_key
+            : '';
+      const apiKey = rawKey.trim().slice(0, 300);
+      list.push({ id, name, apiBase, model, apiKey });
+      if (list.length >= 30) break;
+    }
+    return list;
+  }
+
+  private toSiteDtos(
+    rawSites: Array<{ id: string; name: string; apiBase: string; model: string; apiKey: string }>,
+  ): LlmSiteDto[] {
+    return rawSites.map((s) => ({
+      id: s.id,
+      name: s.name,
+      apiBase: s.apiBase,
+      model: s.model,
+      hasApiKey: s.apiKey.length > 0,
+      apiKeyMasked: this.maskApiKey(s.apiKey),
+    }));
+  }
+
   private async getStoredLlmConfig(): Promise<{
     provider: LlmProvider;
     apiBase: string;
@@ -1034,6 +1110,8 @@ export class RadarService {
     model: string;
     timeoutSec: number;
     updatedAt: string;
+    activeSiteId: string;
+    customSites: Array<{ id: string; name: string; apiBase: string; model: string; apiKey: string }>;
   }> {
     const rows: RadarMetaRow[] = await this.db
       .select()
@@ -1050,6 +1128,8 @@ export class RadarService {
         model: '',
         timeoutSec: 45,
         updatedAt: '',
+        activeSiteId: '',
+        customSites: [],
       };
     }
 
@@ -1070,6 +1150,9 @@ export class RadarService {
     const model = typeof parsed.model === 'string' ? parsed.model.trim() : '';
     const rawTimeout = typeof parsed.timeout_sec === 'number' ? parsed.timeout_sec : 45;
     const timeoutSec = Math.max(5, Math.min(180, Math.round(rawTimeout)));
+    const activeSiteId =
+      typeof parsed.active_site_id === 'string' ? parsed.active_site_id.trim().slice(0, 64) : '';
+    const customSites = this.sanitizeRawSites(parsed.custom_sites);
 
     return {
       provider,
@@ -1078,6 +1161,8 @@ export class RadarService {
       model,
       timeoutSec,
       updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
+      activeSiteId,
+      customSites,
     };
   }
 
@@ -1091,6 +1176,8 @@ export class RadarService {
       hasApiKey: stored.apiKey.length > 0,
       apiKeyMasked: this.maskApiKey(stored.apiKey),
       updatedAt: stored.updatedAt,
+      activeSiteId: stored.activeSiteId,
+      customSites: this.toSiteDtos(stored.customSites),
     };
   }
 
@@ -1107,18 +1194,69 @@ export class RadarService {
     }
 
     const incomingKey = typeof dto.apiKey === 'string' ? dto.apiKey.trim() : '';
-    let nextApiKey = prev.apiKey;
-    if (dto.clearApiKey && !incomingKey) {
-      nextApiKey = '';
-    } else if (incomingKey) {
-      nextApiKey = incomingKey;
-    }
-
     const nextModel = typeof dto.model === 'string' ? dto.model.trim() : prev.model;
     const nextTimeout =
       typeof dto.timeoutSec === 'number'
         ? Math.max(5, Math.min(180, Math.round(dto.timeoutSec)))
         : prev.timeoutSec;
+    const nextActiveSiteId =
+      typeof dto.activeSiteId === 'string'
+        ? dto.activeSiteId.trim().slice(0, 64)
+        : prev.activeSiteId;
+
+    const prevSiteMap = new Map(prev.customSites.map((s) => [s.id, s]));
+    let nextCustomSites = prev.customSites;
+
+    if (Array.isArray(dto.customSites)) {
+      const seen = new Set<string>();
+      nextCustomSites = [];
+      for (const item of dto.customSites) {
+        const sid = item.id.trim().slice(0, 64);
+        const sname = item.name.trim().slice(0, 48);
+        const sbase = item.apiBase.trim().slice(0, 300);
+        if (!sid || !sname || !sbase || seen.has(sid)) continue;
+        if (!/^https?:\/\//i.test(sbase)) {
+          throw new BadRequestException(`站点「${sname}」地址需以 http:// 或 https:// 开头`);
+        }
+        seen.add(sid);
+        const prevSite = prevSiteMap.get(sid);
+        const itemKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';
+        let finalSiteKey = prevSite?.apiKey ?? '';
+        if (item.clearApiKey && !itemKey) {
+          finalSiteKey = '';
+        } else if (itemKey) {
+          finalSiteKey = itemKey;
+        }
+        nextCustomSites.push({
+          id: sid,
+          name: sname,
+          apiBase: sbase,
+          model: typeof item.model === 'string' ? item.model.trim().slice(0, 160) : '',
+          apiKey: finalSiteKey,
+        });
+        if (nextCustomSites.length >= 30) break;
+      }
+    }
+
+    const activeCustomSite = nextCustomSites.find((s) => s.id === nextActiveSiteId);
+    if (activeCustomSite) {
+      if (nextApiBase) activeCustomSite.apiBase = nextApiBase;
+      if (nextModel) activeCustomSite.model = nextModel;
+      if (dto.clearApiKey && !incomingKey) {
+        activeCustomSite.apiKey = '';
+      } else if (incomingKey) {
+        activeCustomSite.apiKey = incomingKey;
+      }
+    }
+
+    let nextApiKey = prev.apiKey;
+    if (dto.clearApiKey && !incomingKey) {
+      nextApiKey = '';
+    } else if (incomingKey) {
+      nextApiKey = incomingKey;
+    } else if (activeCustomSite) {
+      nextApiKey = activeCustomSite.apiKey;
+    }
 
     const serialized = JSON.stringify({
       provider: nextProvider,
@@ -1126,6 +1264,14 @@ export class RadarService {
       api_key: nextApiKey,
       model: nextModel,
       timeout_sec: nextTimeout,
+      active_site_id: nextActiveSiteId,
+      custom_sites: nextCustomSites.map((s) => ({
+        id: s.id,
+        name: s.name,
+        api_base: s.apiBase,
+        model: s.model,
+        api_key: s.apiKey,
+      })),
     });
 
     const now = new Date();
@@ -1153,13 +1299,30 @@ export class RadarService {
       hasApiKey: nextApiKey.length > 0,
       apiKeyMasked: this.maskApiKey(nextApiKey),
       updatedAt: now.toISOString(),
+      activeSiteId: nextActiveSiteId,
+      customSites: this.toSiteDtos(nextCustomSites),
     };
+  }
+
+  private resolveKeyWithSiteFallback(
+    stored: Awaited<ReturnType<RadarService['getStoredLlmConfig']>>,
+    incomingKey?: string,
+    siteId?: string,
+  ): string {
+    const cleanIncoming = typeof incomingKey === 'string' ? incomingKey.trim() : '';
+    if (cleanIncoming) return cleanIncoming;
+    const targetSiteId = typeof siteId === 'string' ? siteId.trim() : '';
+    if (targetSiteId) {
+      const matched = stored.customSites.find((s) => s.id === targetSiteId);
+      if (matched?.apiKey) return matched.apiKey;
+    }
+    return stored.apiKey;
   }
 
   async testLlmConfig(dto: TestLlmConfigDto): Promise<TestLlmConfigResponse> {
     const stored = await this.getStoredLlmConfig();
     const apiBase = (typeof dto.apiBase === 'string' ? dto.apiBase.trim() : '') || stored.apiBase;
-    const apiKey = (typeof dto.apiKey === 'string' ? dto.apiKey.trim() : '') || stored.apiKey;
+    const apiKey = this.resolveKeyWithSiteFallback(stored, dto.apiKey, dto.siteId);
     const model = (typeof dto.model === 'string' ? dto.model.trim() : '') || stored.model;
     const endpoint = this.normalizeChatCompletionsUrl(apiBase);
 
@@ -1289,6 +1452,128 @@ export class RadarService {
         model,
         reply: '',
         message: `连接失败（${latencyMs} ms）：${cleanMsg}`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async fetchLlmModels(dto: FetchLlmModelsDto): Promise<FetchLlmModelsResponse> {
+    const stored = await this.getStoredLlmConfig();
+    const apiBase = (typeof dto.apiBase === 'string' ? dto.apiBase.trim() : '') || stored.apiBase;
+    const apiKey = this.resolveKeyWithSiteFallback(stored, dto.apiKey, dto.siteId);
+    const endpoint = this.normalizeModelsUrl(apiBase);
+
+    if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
+      return {
+        ok: false,
+        models: [],
+        endpoint,
+        latencyMs: 0,
+        message: '接口地址需以 http:// 或 https:// 开头',
+      };
+    }
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'User-Agent': 'OffworkRadar/1.0',
+    };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const controller = new AbortController();
+    const timeoutMs = Math.max(5000, Math.min(20000, (dto.timeoutSec ?? stored.timeoutSec) * 1000));
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const startMs = Date.now();
+
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+
+      const latencyMs = Date.now() - startMs;
+      const rawText = await resp.text();
+      if (!resp.ok) {
+        const cleanErr = apiKey ? rawText.replaceAll(apiKey, '***') : rawText;
+        return {
+          ok: false,
+          models: [],
+          endpoint,
+          latencyMs,
+          message: `拉取模型失败（${latencyMs} ms）：HTTP ${resp.status} ${cleanErr.slice(0, 200)}`.trim(),
+        };
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return {
+          ok: false,
+          models: [],
+          endpoint,
+          latencyMs,
+          message: `拉取模型失败（${latencyMs} ms）：返回内容不是有效的 JSON`,
+        };
+      }
+
+      let rawItems: unknown[] = [];
+      if (Array.isArray(parsed)) {
+        rawItems = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        const obj = parsed as { data?: unknown; models?: unknown };
+        if (Array.isArray(obj.data)) rawItems = obj.data;
+        else if (Array.isArray(obj.models)) rawItems = obj.models;
+      }
+
+      const seen = new Set<string>();
+      const models: string[] = [];
+      for (const entry of rawItems) {
+        let mid = '';
+        if (typeof entry === 'string') {
+          mid = entry.trim();
+        } else if (entry && typeof entry === 'object') {
+          const mobj = entry as { id?: unknown; name?: unknown };
+          if (typeof mobj.id === 'string') mid = mobj.id.trim();
+          else if (typeof mobj.name === 'string') mid = mobj.name.trim();
+        }
+        if (mid && !seen.has(mid)) {
+          seen.add(mid);
+          models.push(mid);
+          if (models.length >= 500) break;
+        }
+      }
+
+      if (models.length === 0) {
+        return {
+          ok: false,
+          models: [],
+          endpoint,
+          latencyMs,
+          message: `接口已响应（${latencyMs} ms），但未返回可用模型列表（可手动填写模型名）`,
+        };
+      }
+
+      return {
+        ok: true,
+        models,
+        endpoint,
+        latencyMs,
+        message: `成功拉取 ${models.length} 个模型（${latencyMs} ms）`,
+      };
+    } catch (err: unknown) {
+      const latencyMs = Date.now() - startMs;
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const cleanMsg = (apiKey ? rawMsg.replaceAll(apiKey, '***') : rawMsg).slice(0, 200);
+      return {
+        ok: false,
+        models: [],
+        endpoint,
+        latencyMs,
+        message: `拉取模型失败（${latencyMs} ms）：${cleanMsg}`,
       };
     } finally {
       clearTimeout(timer);

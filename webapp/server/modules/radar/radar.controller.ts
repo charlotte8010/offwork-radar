@@ -17,6 +17,7 @@ import {
   DeleteRadarItemResponse,
   DeleteTopicLogResponse,
   DeleteTopicResponse,
+  FetchLlmModelsResponse,
   LlmConfigDto,
   RadarItemDto,
   SyncStatusDto,
@@ -29,6 +30,7 @@ import {
   CreateRadarItemDto,
   CreateTopicDto,
   CreateTopicLogDto,
+  FetchLlmModelsDto,
   MergeTopicDto,
   RenameCategoryDto,
   RestoreCategoryDto,
@@ -76,6 +78,12 @@ export class RadarController {
   @Post('llm-config/test')
   async testLlmConfig(@Body() dto: TestLlmConfigDto): Promise<TestLlmConfigResponse> {
     return this.radarService.testLlmConfig(dto);
+  }
+
+  @NeedLogin()
+  @Post('llm-config/models')
+  async fetchLlmModels(@Body() dto: FetchLlmModelsDto): Promise<FetchLlmModelsResponse> {
+    return this.radarService.fetchLlmModels(dto);
   }
 
   @NeedLogin()
