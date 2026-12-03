@@ -1,0 +1,418 @@
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import {
+  CreateCategoryRequest,
+  CreateRadarItemRequest,
+  CreateTopicLogRequest,
+  CreateTopicRequest,
+  MergeTopicRequest,
+  RADAR_PRIORITIES,
+  RADAR_SECTIONS,
+  RadarImageRef,
+  RenameCategoryRequest,
+  RestoreCategoryRequest,
+  RestoreRadarItemRequest,
+  TOPIC_LOG_SOURCES,
+  TOPIC_STATUSES,
+  TopicContact,
+  UpdateRadarItemRequest,
+  UpdateTopicLogRequest,
+  UpdateTopicRequest,
+} from '@shared/api.interface';
+
+export class RadarImageRefDto implements RadarImageRef {
+  @IsString()
+  @MaxLength(160)
+  key!: string;
+
+  @IsString()
+  @MaxLength(300)
+  path!: string;
+
+  @IsString()
+  @MaxLength(200)
+  label!: string;
+
+  @IsString()
+  @MaxLength(80)
+  sender!: string;
+
+  @IsString()
+  @MaxLength(64)
+  time!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  messageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  downloadUrl?: string;
+}
+
+export class CreateRadarItemDto implements CreateRadarItemRequest {
+  @IsString()
+  @IsIn(RADAR_SECTIONS)
+  section!: 'standup' | 'todo';
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  title!: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @IsString()
+  @MaxLength(64)
+  subTag?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @IsString()
+  @IsIn(RADAR_PRIORITIES)
+  priority?: 'high' | 'medium' | 'low';
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @IsString()
+  @MaxLength(32)
+  dueDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  prepare?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  askWho?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  topicId?: string | null;
+}
+
+export class UpdateRadarItemDto implements UpdateRadarItemRequest {
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  done?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  onHold?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  subTag?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(RADAR_PRIORITIES)
+  priority?: 'high' | 'medium' | 'low';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  dueDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  prepare?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  askWho?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  topicId?: string | null;
+}
+
+export class RestoreRadarItemDto implements RestoreRadarItemRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  itemKey!: string;
+
+  @IsString()
+  @IsIn(RADAR_SECTIONS)
+  section!: 'standup' | 'todo';
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  title!: string;
+
+  @IsString()
+  @MaxLength(64)
+  category!: string;
+
+  @IsString()
+  @MaxLength(64)
+  subTag!: string;
+
+  @IsString()
+  @IsIn(RADAR_PRIORITIES)
+  priority!: 'high' | 'medium' | 'low';
+
+  @IsString()
+  @MaxLength(32)
+  dueDate!: string;
+
+  @IsString()
+  @MaxLength(300)
+  prepare!: string;
+
+  @IsString()
+  @MaxLength(200)
+  askWho!: string;
+
+  @Type(() => Boolean)
+  @IsBoolean()
+  isSelfPromise!: boolean;
+
+  @IsString()
+  @MaxLength(160)
+  sourceLabel!: string;
+
+  @IsString()
+  @MaxLength(1000)
+  sourceUrl!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  sourceContext?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => RadarImageRefDto)
+  sourceImages?: RadarImageRefDto[];
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  topicId?: string | null;
+
+  @Type(() => Boolean)
+  @IsBoolean()
+  done!: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  onHold?: boolean;
+
+  @IsString()
+  @MaxLength(16)
+  createdDate!: string;
+}
+
+export class CreateCategoryDto implements CreateCategoryRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  name!: string;
+}
+
+export class RenameCategoryDto implements RenameCategoryRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  newName!: string;
+}
+
+export class RestoreCategoryDto implements RestoreCategoryRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  name!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  index!: number;
+
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsString({ each: true })
+  itemIds!: string[];
+}
+
+export class TopicContactDto implements TopicContact {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  role!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  name!: string;
+}
+
+export class CreateTopicDto implements CreateTopicRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(TOPIC_STATUSES)
+  status?: 'active' | 'blocked' | 'on_hold' | 'done' | 'suggested';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  summary?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  owners?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  leadOwner?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => TopicContactDto)
+  contacts?: TopicContactDto[];
+}
+
+export class UpdateTopicDto implements UpdateTopicRequest {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(TOPIC_STATUSES)
+  status?: 'active' | 'blocked' | 'on_hold' | 'done' | 'suggested';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  summary?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  owners?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  leadOwner?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => TopicContactDto)
+  contacts?: TopicContactDto[];
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
+  lastActivityDate?: string;
+}
+
+export class MergeTopicDto implements MergeTopicRequest {
+  @IsUUID()
+  targetTopicId!: string;
+}
+
+export class CreateTopicLogDto implements CreateTopicLogRequest {
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
+  logDate?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  content!: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(TOPIC_LOG_SOURCES)
+  sourceType?: 'feishu' | 'manual' | 'todo_done';
+}
+
+export class UpdateTopicLogDto implements UpdateTopicLogRequest {
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
+  logDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  content?: string;
+}

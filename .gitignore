@@ -1,0 +1,33 @@
+# Local runtime & private config
+config.json
+state.json
+.env
+.env.local
+.env*.local
+.image_cache.json
+.gui_progress.json
+.sync_upsert.sql
+.backfill*.sql
+.init_topics.sql
+.cache_doc.xml
+.sync_watcher.log
+.pipeline.lock
+.watcher.lock
+
+# Caches & build outputs
+__pycache__/
+*.pyc
+.img_cache/
+.edge_app_profile/
+dist/
+
+# Webapp secrets, dependencies & build outputs
+webapp/.env
+webapp/.env.local
+webapp/.env*.local
+webapp/node_modules/
+webapp/dist/
+webapp/logs/
+webapp/.spark/
+webapp/.spark_project
+webapp/*.tsbuildinfo

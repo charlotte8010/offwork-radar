@@ -1,0 +1,58 @@
+{
+  "user": {
+    "name": "你的名字",
+    "open_id": "ou_your_open_id",
+    "self_p2p_chat_id": "oc_your_self_p2p_chat_id"
+  },
+  "core_group_rules": {
+    "include_pinned": true,
+    "version_regex": "(?i)(v\\d+\\.\\d+|版本|上线|热更|迭代)",
+    "version_active_days": 21,
+    "business_keywords": [
+      "产研",
+      "规划",
+      "周会",
+      "核心管理",
+      "进度同步",
+      "需求评审",
+      "线上验收",
+      "隐私合规"
+    ],
+    "exclude_keywords": [
+      "全体",
+      "大群",
+      "迎新",
+      "助手",
+      "已停用",
+      "通知",
+      "吐槽",
+      "-dev"
+    ],
+    "manual_include_ids": [],
+    "manual_exclude_ids": []
+  },
+  "categories": [
+    "版本迭代",
+    "长期规划",
+    "渠道与审核",
+    "数据复盘",
+    "日常协作"
+  ],
+  "outputs": {
+    "feishu_doc_token": "",
+    "feishu_doc_url": "",
+    "feishu_app_id": "app_your_miaoda_app_id",
+    "feishu_app_url": "https://your-tenant.feishuapp.com/app/app_your_miaoda_app_id",
+    "enable_feishu_doc": false,
+    "notify_self_im": true,
+    "enable_lark_task": false
+  },
+  "llm": {
+    "provider": "auto",
+    "claude_timeout_sec": 55,
+    "api_base": "",
+    "model": "",
+    "gateway_url": "",
+    "gateway_model": ""
+  }
+}

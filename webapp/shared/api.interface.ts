@@ -1,0 +1,249 @@
+/* 前后端共享的类型定义 */
+
+export const RADAR_SECTIONS = ['standup', 'todo'] as const;
+export type RadarSection = (typeof RADAR_SECTIONS)[number];
+export const isRadarSection = (v: string): v is RadarSection =>
+  (RADAR_SECTIONS as readonly string[]).includes(v);
+
+export const RADAR_PRIORITIES = ['high', 'medium', 'low'] as const;
+export type RadarPriority = (typeof RADAR_PRIORITIES)[number];
+export const isRadarPriority = (v: string): v is RadarPriority =>
+  (RADAR_PRIORITIES as readonly string[]).includes(v);
+
+export interface CoreGroupInfo {
+  name: string;
+  reason: string;
+}
+
+export interface RadarImageRef {
+  key: string;
+  path: string;
+  label: string;
+  sender: string;
+  time: string;
+  messageUrl?: string;
+  downloadUrl?: string;
+}
+
+export interface RadarMetaDto {
+  lastRunDisplay: string;
+  windowLabel: string;
+  coreGroups: CoreGroupInfo[];
+}
+
+export interface RadarItemDto {
+  id: string;
+  itemKey: string;
+  section: RadarSection;
+  title: string;
+  category: string;
+  subTag: string;
+  priority: RadarPriority;
+  dueDate: string;
+  prepare: string;
+  askWho: string;
+  isSelfPromise: boolean;
+  sourceLabel: string;
+  sourceUrl: string;
+  sourceContext: string;
+  sourceImages: RadarImageRef[];
+  topicId: string | null;
+  done: boolean;
+  onHold: boolean;
+  createdDate: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const TOPIC_STATUSES = ['active', 'blocked', 'on_hold', 'done', 'suggested'] as const;
+export type TopicStatus = (typeof TOPIC_STATUSES)[number];
+export const isTopicStatus = (v: string): v is TopicStatus =>
+  (TOPIC_STATUSES as readonly string[]).includes(v);
+
+export const TOPIC_CONTACT_ROLES = ['前端', '后端', '教研', 'UI', '产品', '投放'] as const;
+
+export interface TopicContact {
+  role: string;
+  name: string;
+}
+
+export const TOPIC_LOG_SOURCES = ['feishu', 'manual', 'todo_done'] as const;
+export type TopicLogSource = (typeof TOPIC_LOG_SOURCES)[number];
+export const isTopicLogSource = (v: string): v is TopicLogSource =>
+  (TOPIC_LOG_SOURCES as readonly string[]).includes(v);
+
+export interface TopicLogDto {
+  id: string;
+  logKey: string;
+  topicId: string;
+  logDate: string;
+  content: string;
+  sourceType: TopicLogSource;
+  sourceLabel: string;
+  sourceUrl: string;
+  sourceContext: string;
+  sourceImages: RadarImageRef[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TopicDto {
+  id: string;
+  topicKey: string;
+  name: string;
+  category: string;
+  status: TopicStatus;
+  summary: string;
+  owners: string;
+  leadOwner: string;
+  contacts: TopicContact[];
+  lastActivityDate: string;
+  createdAt: string;
+  updatedAt: string;
+  logs: TopicLogDto[];
+}
+
+export interface BoardResponse {
+  meta: RadarMetaDto;
+  standup: RadarItemDto[];
+  todos: RadarItemDto[];
+  categories: string[];
+  topics: TopicDto[];
+}
+
+export interface CreateRadarItemRequest {
+  section: RadarSection;
+  title: string;
+  category?: string;
+  subTag?: string;
+  priority?: RadarPriority;
+  dueDate?: string;
+  prepare?: string;
+  askWho?: string;
+  topicId?: string | null;
+}
+
+export interface UpdateRadarItemRequest {
+  done?: boolean;
+  onHold?: boolean;
+  title?: string;
+  category?: string;
+  subTag?: string;
+  priority?: RadarPriority;
+  dueDate?: string;
+  prepare?: string;
+  askWho?: string;
+  topicId?: string | null;
+}
+
+export interface RestoreRadarItemRequest {
+  itemKey: string;
+  section: RadarSection;
+  title: string;
+  category: string;
+  subTag: string;
+  priority: RadarPriority;
+  dueDate: string;
+  prepare: string;
+  askWho: string;
+  isSelfPromise: boolean;
+  sourceLabel: string;
+  sourceUrl: string;
+  sourceContext?: string;
+  sourceImages?: RadarImageRef[];
+  topicId?: string | null;
+  done: boolean;
+  onHold?: boolean;
+  createdDate: string;
+}
+
+export interface DeleteRadarItemResponse {
+  ok: boolean;
+  id: string;
+}
+
+export interface CategoriesResponse {
+  categories: string[];
+}
+
+export interface CreateCategoryRequest {
+  name: string;
+}
+
+export interface RenameCategoryRequest {
+  newName: string;
+}
+
+export interface DeleteCategoryResponse {
+  categories: string[];
+  fallbackCategory: string;
+  movedItemIds: string[];
+  removedName: string;
+  removedIndex: number;
+}
+
+export interface RestoreCategoryRequest {
+  name: string;
+  index: number;
+  itemIds: string[];
+}
+
+export const SYNC_REQUEST_STATUSES = ['idle', 'pending', 'running', 'done', 'error'] as const;
+export type SyncRequestStatus = (typeof SYNC_REQUEST_STATUSES)[number];
+export const isSyncRequestStatus = (v: string): v is SyncRequestStatus =>
+  (SYNC_REQUEST_STATUSES as readonly string[]).includes(v);
+
+export interface SyncStatusDto {
+  requestId: string;
+  status: SyncRequestStatus;
+  requestedAt: string;
+  startedAt: string;
+  finishedAt: string;
+  message: string;
+}
+
+export interface CreateTopicRequest {
+  name: string;
+  category?: string;
+  status?: TopicStatus;
+  summary?: string;
+  owners?: string;
+  leadOwner?: string;
+  contacts?: TopicContact[];
+}
+
+export interface UpdateTopicRequest {
+  name?: string;
+  category?: string;
+  status?: TopicStatus;
+  summary?: string;
+  owners?: string;
+  leadOwner?: string;
+  contacts?: TopicContact[];
+  lastActivityDate?: string;
+}
+
+export interface MergeTopicRequest {
+  targetTopicId: string;
+}
+
+export interface DeleteTopicResponse {
+  ok: boolean;
+  id: string;
+}
+
+export interface CreateTopicLogRequest {
+  logDate?: string;
+  content: string;
+  sourceType?: TopicLogSource;
+}
+
+export interface UpdateTopicLogRequest {
+  logDate?: string;
+  content?: string;
+}
+
+export interface DeleteTopicLogResponse {
+  ok: boolean;
+  id: string;
+}
