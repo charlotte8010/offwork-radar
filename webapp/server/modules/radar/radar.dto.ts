@@ -136,6 +136,11 @@ export class UpdateRadarItemDto implements UpdateRadarItemRequest {
   onHold?: boolean;
 
   @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  pinned?: boolean;
+
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(500)
@@ -386,6 +391,11 @@ export class UpdateTopicDto implements UpdateTopicRequest {
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
   lastActivityDate?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  pinned?: boolean;
 }
 
 export class MergeTopicDto implements MergeTopicRequest {

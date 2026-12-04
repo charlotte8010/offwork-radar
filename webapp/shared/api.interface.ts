@@ -50,6 +50,7 @@ export interface RadarItemDto {
   topicId: string | null;
   done: boolean;
   onHold: boolean;
+  pinned: boolean;
   createdDate: string;
   createdAt: string;
   updatedAt: string;
@@ -98,6 +99,7 @@ export interface TopicDto {
   leadOwner: string;
   contacts: TopicContact[];
   lastActivityDate: string;
+  pinned: boolean;
   createdAt: string;
   updatedAt: string;
   logs: TopicLogDto[];
@@ -126,6 +128,7 @@ export interface CreateRadarItemRequest {
 export interface UpdateRadarItemRequest {
   done?: boolean;
   onHold?: boolean;
+  pinned?: boolean;
   title?: string;
   category?: string;
   subTag?: string;
@@ -221,6 +224,7 @@ export interface UpdateTopicRequest {
   leadOwner?: string;
   contacts?: TopicContact[];
   lastActivityDate?: string;
+  pinned?: boolean;
 }
 
 export interface MergeTopicRequest {

@@ -7,8 +7,10 @@ import {
   Image as ImageIcon,
   PauseCircle,
   Pencil,
+  Pin,
   Plus,
   RefreshCw,
+  Search,
   Settings2,
   X,
 } from 'lucide-react';
@@ -30,9 +32,11 @@ import { radarApi } from '@/api';
 import EditRadarItemModal from './EditRadarItemModal';
 import ImageLightboxModal from './ImageLightboxModal';
 import LlmSettingsModal from './LlmSettingsModal';
+import SearchResultsPanel from './SearchResultsPanel';
 import TopicProgressPanel from './TopicProgressPanel';
 import TopicSuggestModal from './TopicSuggestModal';
 import UndoBanner, { type UndoBannerState } from './UndoBanner';
+import { renderRichText } from './textUtils';
 
 const ARCHIVE_TAB = '__ARCHIVED__';
 const ON_HOLD_TAB = '__ON_HOLD__';
@@ -121,6 +125,10 @@ export default function RadarPage() {
   // Edit plan modal state
   const [editingItem, setEditingItem] = useState<RadarItemDto | null>(null);
   const [showLlmModal, setShowLlmModal] = useState<boolean>(false);
+
+  // Global search state
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Remote Feishu sync state
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
@@ -304,6 +312,18 @@ export default function RadarPage() {
     };
   }, [openMenuItemId]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const standupItems: RadarItemDto[] = useMemo(() => board?.standup ?? [], [board]);
   const todoItems: RadarItemDto[] = useMemo(() => board?.todos ?? [], [board]);
   const categories: string[] = useMemo(() => board?.categories ?? [], [board]);
@@ -338,7 +358,13 @@ export default function RadarPage() {
   }, [categories, newTodoCategory]);
 
   const activeStandup: RadarItemDto[] = useMemo(
-    () => standupItems.filter((item: RadarItemDto) => !item.done && !item.onHold),
+    () =>
+      standupItems
+        .filter((item: RadarItemDto) => !item.done && !item.onHold)
+        .sort(
+          (a: RadarItemDto, b: RadarItemDto) =>
+            Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
+        ),
     [standupItems],
   );
 
@@ -417,14 +443,19 @@ export default function RadarPage() {
   }, [currentListBase]);
 
   const filteredItems: RadarItemDto[] = useMemo(() => {
-    return currentListBase.filter((t: RadarItemDto) => {
-      if (activeSubTag !== '全部' && t.subTag !== activeSubTag) return false;
-      if (!isArchiveView && !isOnHoldView && onlyUrgent && !isUrgentDue(t.dueDate) && t.priority !== 'high') {
-        return false;
-      }
-      if (!isArchiveView && !isOnHoldView && onlyPromise && !t.isSelfPromise) return false;
-      return true;
-    });
+    return currentListBase
+      .filter((t: RadarItemDto) => {
+        if (activeSubTag !== '全部' && t.subTag !== activeSubTag) return false;
+        if (!isArchiveView && !isOnHoldView && onlyUrgent && !isUrgentDue(t.dueDate) && t.priority !== 'high') {
+          return false;
+        }
+        if (!isArchiveView && !isOnHoldView && onlyPromise && !t.isSelfPromise) return false;
+        return true;
+      })
+      .sort(
+        (a: RadarItemDto, b: RadarItemDto) =>
+          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
+      );
   }, [currentListBase, activeSubTag, isArchiveView, isOnHoldView, onlyUrgent, onlyPromise]);
 
   const applyLocalDone = useCallback((item: RadarItemDto, nextDone: boolean) => {
@@ -469,6 +500,60 @@ export default function RadarPage() {
     } catch (error) {
       logger.error('同步挂起状态失败', error);
       await loadBoard(true);
+    }
+  };
+
+  const handleTogglePinItem = async (item: RadarItemDto) => {
+    const nextPinned: boolean = !item.pinned;
+    setBoard((prev: BoardResponse | null) => {
+      if (!prev) return prev;
+      const patch = (list: RadarItemDto[]): RadarItemDto[] =>
+        list.map((x: RadarItemDto) => (x.id === item.id ? { ...x, pinned: nextPinned } : x));
+      return {
+        ...prev,
+        standup: item.section === 'standup' ? patch(prev.standup) : prev.standup,
+        todos: item.section === 'todo' ? patch(prev.todos) : prev.todos,
+      };
+    });
+    try {
+      await radarApi.updateRadarItem(item.id, { pinned: nextPinned });
+    } catch (error) {
+      logger.error('更新置顶状态失败', error);
+      await loadBoard(true);
+    }
+  };
+
+  const handleTogglePinTopic = async (topic: TopicDto) => {
+    const nextPinned: boolean = !topic.pinned;
+    setBoard((prev: BoardResponse | null) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        topics: prev.topics.map((t: TopicDto) =>
+          t.id === topic.id ? { ...t, pinned: nextPinned } : t,
+        ),
+      };
+    });
+    try {
+      await radarApi.updateTopic(topic.id, { pinned: nextPinned });
+    } catch (error) {
+      logger.error('更新事项置顶失败', error);
+      await loadBoard(true);
+    }
+  };
+
+  const handleJumpToTodoFromSearch = (item: RadarItemDto) => {
+    setSearchQuery('');
+    setActiveMainTab('board');
+    setActiveSubTag('全部');
+    if (item.done) {
+      setActiveCategory(ARCHIVE_TAB);
+    } else if (item.onHold) {
+      setActiveCategory(ON_HOLD_TAB);
+    } else {
+      const cat: string = item.category || '日常协作';
+      lastCategoryRef.current = cat;
+      setActiveCategory(cat);
     }
   };
 
@@ -876,11 +961,11 @@ export default function RadarPage() {
                 key={`${item.id}-ctx-${idx}`}
                 className={
                   isHit
-                    ? 'rounded-r border-l-2 border-[#2563EB] bg-white px-2 py-1 text-[#1E293B]'
-                    : 'px-2 py-0.5 text-[#64748B]'
+                    ? 'min-w-0 rounded-r border-l-2 border-[#2563EB] bg-white px-2 py-1 text-[#1E293B] break-words [overflow-wrap:anywhere]'
+                    : 'min-w-0 px-2 py-0.5 text-[#64748B] break-words [overflow-wrap:anywhere]'
                 }
               >
-                {displayText}
+                {renderRichText(displayText, { toLingxiUrl, shouldOpenBlank })}
               </div>
             );
           })}
@@ -1068,14 +1153,17 @@ export default function RadarPage() {
           </section>
         ) : null}
 
-        {/* Primary Module Tabs */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0]">
+        {/* Primary Module Tabs + Global Search */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2E8F0] pb-1.5 sm:pb-0">
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() => setActiveMainTab('board')}
+              onClick={() => {
+                setSearchQuery('');
+                setActiveMainTab('board');
+              }}
               className={`cursor-pointer border-b-2 px-1 pb-2.5 text-sm font-semibold transition ${
-                activeMainTab === 'board'
+                activeMainTab === 'board' && !searchQuery.trim()
                   ? 'border-[#2563EB] text-[#2563EB]'
                   : 'border-transparent text-[#64748B] hover:text-[#1E293B]'
               }`}
@@ -1084,9 +1172,12 @@ export default function RadarPage() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveMainTab('topics')}
+              onClick={() => {
+                setSearchQuery('');
+                setActiveMainTab('topics');
+              }}
               className={`inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-1 pb-2.5 text-sm font-semibold transition ${
-                activeMainTab === 'topics'
+                activeMainTab === 'topics' && !searchQuery.trim()
                   ? 'border-[#2563EB] text-[#2563EB]'
                   : 'border-transparent text-[#64748B] hover:text-[#1E293B]'
               }`}
@@ -1101,6 +1192,37 @@ export default function RadarPage() {
                 </span>
               ) : null}
             </button>
+          </div>
+
+          <div className="relative w-full pb-1 sm:w-64 sm:pb-1.5">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
+              onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                if (e.key === 'Escape') {
+                  setSearchQuery('');
+                  searchInputRef.current?.blur();
+                }
+              }}
+              placeholder="搜索早会 / 待办 / 事项... (Ctrl+K)"
+              className="h-8 w-full rounded-md border border-[#E2E8F0] bg-white py-1 pr-7 pl-8 text-xs text-[#1E293B] outline-none placeholder:text-[#94A3B8] focus:border-[#2563EB]"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                aria-label="清空搜索"
+                onClick={() => {
+                  setSearchQuery('');
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[#94A3B8] hover:text-[#1E293B]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -1139,6 +1261,32 @@ export default function RadarPage() {
           <div className="rounded-lg border border-[#E2E8F0] bg-white p-8 text-center text-sm text-[#64748B]">
             正在加载云端早会与待办数据...
           </div>
+        ) : searchQuery.trim().length > 0 ? (
+          <SearchResultsPanel
+            query={searchQuery}
+            standupItems={standupItems}
+            todoItems={todoItems}
+            topics={formalTopics}
+            topicNameById={topicNameById}
+            expandedContextIds={expandedContextIds}
+            onCloseSearch={() => setSearchQuery('')}
+            onToggleDone={handleToggleDone}
+            onToggleHold={handleToggleHold}
+            onTogglePinItem={handleTogglePinItem}
+            onEditItem={(item: RadarItemDto) => setEditingItem(item)}
+            onDeleteItem={handleDeleteItem}
+            onToggleContext={toggleContext}
+            onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
+            onJumpToTodoItem={handleJumpToTodoFromSearch}
+            onJumpToTopic={(topicId: string) => {
+              setSearchQuery('');
+              setSelectedTopicId(topicId);
+              setActiveMainTab('topics');
+            }}
+            onTogglePinTopic={handleTogglePinTopic}
+            toLingxiUrl={toLingxiUrl}
+            shouldOpenBlank={shouldOpenBlank}
+          />
         ) : activeMainTab === 'topics' ? (
           <TopicProgressPanel
             topics={topics}
@@ -1154,6 +1302,7 @@ export default function RadarPage() {
             onAssignTodoTopic={handleAssignTodoTopic}
             onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
             onOpenSuggestModal={() => setShowSuggestModal(true)}
+            onTogglePinTopic={handleTogglePinTopic}
             toLingxiUrl={toLingxiUrl}
             shouldOpenBlank={shouldOpenBlank}
           />
@@ -1183,7 +1332,9 @@ export default function RadarPage() {
                       <div
                         key={item.id}
                         onClick={() => void handleToggleDone(item)}
-                        className={`cursor-pointer rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 transition-all duration-300 ease-in hover:border-[#CBD5E1] ${
+                        className={`min-w-0 cursor-pointer rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 transition-all duration-300 ease-in hover:border-[#CBD5E1] ${
+                          item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                        } ${
                           isArchiving
                             ? 'pointer-events-none translate-x-12 scale-[0.98] opacity-0'
                             : 'translate-x-0 opacity-100'
@@ -1201,8 +1352,8 @@ export default function RadarPage() {
                             <span className="mt-0.5 hidden shrink-0 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B] sm:inline-block">
                               {item.category || '个人备忘'}
                             </span>
-                            <span className="min-w-0 flex-1 break-words text-sm leading-relaxed text-[#1E293B]">
-                              {item.title}
+                            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[#1E293B]">
+                              {renderRichText(item.title, { toLingxiUrl, shouldOpenBlank })}
                             </span>
                           </div>
                           <div
@@ -1213,6 +1364,20 @@ export default function RadarPage() {
                               {item.category || '个人备忘'}
                             </span>
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                              <button
+                                type="button"
+                                title={item.pinned ? '取消置顶' : '置顶'}
+                                onClick={() => void handleTogglePinItem(item)}
+                                className={`cursor-pointer p-0.5 transition ${
+                                  item.pinned
+                                    ? 'text-[#2563EB]'
+                                    : 'text-[#94A3B8] hover:text-[#2563EB]'
+                                }`}
+                              >
+                                <Pin
+                                  className={`h-3.5 w-3.5 ${item.pinned ? 'fill-[#2563EB]' : ''}`}
+                                />
+                              </button>
                               {item.sourceImages.length > 0 ? (
                                 <button
                                   type="button"
@@ -1673,7 +1838,9 @@ export default function RadarPage() {
                     return (
                       <div
                         key={item.id}
-                        className={`relative rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-3 transition-all duration-300 ease-in hover:border-[#CBD5E1] ${
+                        className={`relative min-w-0 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-3 transition-all duration-300 ease-in hover:border-[#CBD5E1] ${
+                          item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                        } ${
                           isMenuOpen ? 'z-30' : ''
                         } ${
                           isArchiving
@@ -1697,14 +1864,33 @@ export default function RadarPage() {
                               />
                               <span
                                 onClick={() => void handleToggleDone(item)}
-                                className={`min-w-0 flex-1 cursor-pointer text-sm font-medium leading-relaxed break-words ${
+                                className={`min-w-0 flex-1 cursor-pointer text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] ${
                                   item.done ? 'text-[#64748B] line-through' : 'text-[#1E293B]'
                                 }`}
                               >
-                                {item.title}
+                                {renderRichText(item.title, { toLingxiUrl, shouldOpenBlank })}
                               </span>
                             </div>
                             <div className="mt-0.5 flex shrink-0 items-center gap-2 sm:hidden">
+                              {!item.done ? (
+                                <button
+                                  type="button"
+                                  title={item.pinned ? '取消置顶' : '置顶'}
+                                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                    e.stopPropagation();
+                                    void handleTogglePinItem(item);
+                                  }}
+                                  className={`cursor-pointer p-0.5 transition ${
+                                    item.pinned
+                                      ? 'text-[#2563EB]'
+                                      : 'text-[#94A3B8] hover:text-[#2563EB]'
+                                  }`}
+                                >
+                                  <Pin
+                                    className={`h-3.5 w-3.5 ${item.pinned ? 'fill-[#2563EB]' : ''}`}
+                                  />
+                                </button>
+                              ) : null}
                               {!item.done ? (
                                 <button
                                   type="button"
@@ -1860,6 +2046,25 @@ export default function RadarPage() {
                             {!item.done ? (
                               <button
                                 type="button"
+                                title={item.pinned ? '取消置顶' : '置顶'}
+                                onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                  e.stopPropagation();
+                                  void handleTogglePinItem(item);
+                                }}
+                                className={`hidden cursor-pointer p-0.5 transition sm:inline-flex ${
+                                  item.pinned
+                                    ? 'text-[#2563EB]'
+                                    : 'text-[#94A3B8] hover:text-[#2563EB]'
+                                }`}
+                              >
+                                <Pin
+                                  className={`h-3.5 w-3.5 ${item.pinned ? 'fill-[#2563EB]' : ''}`}
+                                />
+                              </button>
+                            ) : null}
+                            {!item.done ? (
+                              <button
+                                type="button"
                                 onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                                   e.stopPropagation();
                                   void handleToggleHold(item);
@@ -1892,15 +2097,19 @@ export default function RadarPage() {
 
                         {!isStandupItem ? (
                           <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 pl-6 text-xs text-[#64748B] sm:grid-cols-3">
-                            <div>
+                            <div className="min-w-0 break-words [overflow-wrap:anywhere]">
                               <span className="font-medium text-[#1E293B]">需准备：</span>
-                              {item.prepare || '暂无'}
+                              {item.prepare
+                                ? renderRichText(item.prepare, { toLingxiUrl, shouldOpenBlank })
+                                : '暂无'}
                             </div>
-                            <div>
+                            <div className="min-w-0 break-words [overflow-wrap:anywhere]">
                               <span className="font-medium text-[#1E293B]">需沟通：</span>
-                              {item.askWho || '暂无需追问'}
+                              {item.askWho
+                                ? renderRichText(item.askWho, { toLingxiUrl, shouldOpenBlank })
+                                : '暂无需追问'}
                             </div>
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 break-words [overflow-wrap:anywhere]">
                               <span>
                                 <span className="font-medium text-[#1E293B]">来源：</span>
                                 {item.sourceUrl ? (

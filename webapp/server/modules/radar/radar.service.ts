@@ -55,6 +55,7 @@ const DEFAULT_CATEGORIES: readonly string[] = [
 const CATEGORIES_META_KEY = 'categories';
 const SYNC_REQUEST_META_KEY = 'sync_request';
 const LLM_CONFIG_META_KEY = 'llm_config';
+const PINNED_META_KEY = 'pinned_ids';
 const SYNC_RUNNING_STALE_MS = 4 * 60 * 1000;
 const SYNC_PENDING_STALE_MS = 60 * 1000;
 
@@ -128,7 +129,7 @@ export class RadarService {
     }
   }
 
-  private toTopicDto(row: RadarTopicRow, logs: TopicLogDto[]): TopicDto {
+  private toTopicDto(row: RadarTopicRow, logs: TopicLogDto[], pinned: boolean = false): TopicDto {
     const status: TopicStatus = isTopicStatus(row.status) ? row.status : 'active';
     return {
       id: row.id,
@@ -141,13 +142,14 @@ export class RadarService {
       leadOwner: row.leadOwner ?? '',
       contacts: this.parseTopicContacts(row.contactsJson),
       lastActivityDate: row.lastActivityDate ?? '',
+      pinned: Boolean(pinned),
       createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
       updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
       logs,
     };
   }
 
-  private toItemDto(row: RadarItemRow): RadarItemDto {
+  private toItemDto(row: RadarItemRow, pinned: boolean = false): RadarItemDto {
     const section = isRadarSection(row.section) ? row.section : 'todo';
     const priority = isRadarPriority(row.priority) ? row.priority : 'medium';
     return {
@@ -169,6 +171,7 @@ export class RadarService {
       topicId: row.topicId ?? null,
       done: row.done,
       onHold: Boolean(row.onHold),
+      pinned: Boolean(pinned),
       createdDate: row.createdDate,
       createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
       updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
@@ -290,6 +293,85 @@ export class RadarService {
     return cleanList;
   }
 
+  private async getPinnedStore(): Promise<{ itemIds: string[]; topicIds: string[] }> {
+    const rows: RadarMetaRow[] = await this.db
+      .select()
+      .from(radarMeta)
+      .where(eq(radarMeta.metaKey, PINNED_META_KEY))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return { itemIds: [], topicIds: [] };
+    try {
+      const parsed: unknown = JSON.parse(row.coreGroupsJson || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { itemIds: [], topicIds: [] };
+      }
+      const obj = parsed as { itemIds?: unknown; topicIds?: unknown };
+      const sanitizeIds = (raw: unknown): string[] => {
+        if (!Array.isArray(raw)) return [];
+        const seen = new Set<string>();
+        const res: string[] = [];
+        for (const v of raw) {
+          if (typeof v === 'string') {
+            const clean = v.trim();
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              res.push(clean);
+            }
+          }
+        }
+        return res;
+      };
+      return {
+        itemIds: sanitizeIds(obj.itemIds),
+        topicIds: sanitizeIds(obj.topicIds),
+      };
+    } catch {
+      return { itemIds: [], topicIds: [] };
+    }
+  }
+
+  private async savePinnedStore(store: { itemIds: string[]; topicIds: string[] }): Promise<void> {
+    const serialized = JSON.stringify({
+      itemIds: store.itemIds.slice(0, 500),
+      topicIds: store.topicIds.slice(0, 200),
+    });
+    await this.db
+      .insert(radarMeta)
+      .values({
+        metaKey: PINNED_META_KEY,
+        lastRunDisplay: '',
+        windowLabel: '',
+        coreGroupsJson: serialized,
+      })
+      .onConflictDoUpdate({
+        target: radarMeta.metaKey,
+        set: {
+          coreGroupsJson: serialized,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
+  private async setPinnedId(
+    kind: 'item' | 'topic',
+    id: string,
+    pinned: boolean,
+  ): Promise<boolean> {
+    const store = await this.getPinnedStore();
+    const list = kind === 'item' ? store.itemIds : store.topicIds;
+    const filtered = list.filter((x: string) => x !== id);
+    const nextList = pinned ? [id, ...filtered] : filtered;
+    if (kind === 'item') {
+      store.itemIds = nextList;
+    } else {
+      store.topicIds = nextList;
+    }
+    await this.savePinnedStore(store);
+    return pinned;
+  }
+
   async getBoard(): Promise<BoardResponse> {
     const metaRows: RadarMetaRow[] = await this.db
       .select()
@@ -311,6 +393,13 @@ export class RadarService {
         };
 
     const storedCategories: string[] = await this.getStoredCategories();
+    const pinnedStore = await this.getPinnedStore();
+    const pinnedItemIndex = new Map<string, number>(
+      pinnedStore.itemIds.map((id: string, idx: number) => [id, idx]),
+    );
+    const pinnedTopicIndex = new Map<string, number>(
+      pinnedStore.topicIds.map((id: string, idx: number) => [id, idx]),
+    );
 
     const rows: RadarItemRow[] = await this.db
       .select()
@@ -323,7 +412,7 @@ export class RadarService {
     const categorySet = new Set<string>(storedCategories);
 
     for (const row of rows) {
-      const dto: RadarItemDto = this.toItemDto(row);
+      const dto: RadarItemDto = this.toItemDto(row, pinnedItemIndex.has(row.id));
       if (dto.section === 'standup') {
         standup.push(dto);
       } else {
@@ -333,6 +422,17 @@ export class RadarService {
         }
       }
     }
+
+    const sortRadarItems = (a: RadarItemDto, b: RadarItemDto): number => {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (a.pinned && b.pinned) {
+        return (pinnedItemIndex.get(a.id) ?? 0) - (pinnedItemIndex.get(b.id) ?? 0);
+      }
+      return 0;
+    };
+    standup.sort(sortRadarItems);
+    todos.sort(sortRadarItems);
 
     const categories: string[] = Array.from(categorySet);
     if (categories.length !== storedCategories.length) {
@@ -359,8 +459,14 @@ export class RadarService {
     }
 
     const topics: TopicDto[] = topicRows
-      .map((tr: RadarTopicRow) => this.toTopicDto(tr, logsByTopic.get(tr.id) ?? []))
+      .map((tr: RadarTopicRow) =>
+        this.toTopicDto(tr, logsByTopic.get(tr.id) ?? [], pinnedTopicIndex.has(tr.id)),
+      )
       .sort((a: TopicDto, b: TopicDto) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.pinned && b.pinned) {
+          return (pinnedTopicIndex.get(a.id) ?? 0) - (pinnedTopicIndex.get(b.id) ?? 0);
+        }
         const wa: number = TOPIC_STATUS_SORT_WEIGHT[a.status];
         const wb: number = TOPIC_STATUS_SORT_WEIGHT[b.status];
         if (wa !== wb) return wa - wb;
@@ -497,7 +603,17 @@ export class RadarService {
       await this.bumpTopicActivityDate(nextTopicId, todayStr);
     }
 
-    return this.toItemDto(updated[0]);
+    let isPinned = false;
+    if (typeof dto.pinned === 'boolean') {
+      isPinned = await this.setPinnedId('item', id, dto.pinned);
+    } else if (nextDone) {
+      isPinned = await this.setPinnedId('item', id, false);
+    } else {
+      const store = await this.getPinnedStore();
+      isPinned = store.itemIds.includes(id);
+    }
+
+    return this.toItemDto(updated[0], isPinned);
   }
 
   async deleteItem(id: string): Promise<DeleteRadarItemResponse> {
@@ -510,6 +626,7 @@ export class RadarService {
       throw new NotFoundException('待办条目不存在');
     }
 
+    await this.setPinnedId('item', id, false);
     this.logger.log(`Deleted radar item ${id}`);
     return { ok: true, id };
   }
@@ -847,8 +964,16 @@ export class RadarService {
       .where(eq(radarTopic.id, id))
       .returning();
 
+    let isPinned = false;
+    if (typeof dto.pinned === 'boolean') {
+      isPinned = await this.setPinnedId('topic', id, dto.pinned);
+    } else {
+      const store = await this.getPinnedStore();
+      isPinned = store.topicIds.includes(id);
+    }
+
     const logs: TopicLogDto[] = await this.getTopicLogs(id);
-    return this.toTopicDto(updated[0], logs);
+    return this.toTopicDto(updated[0], logs, isPinned);
   }
 
   async mergeTopic(sourceId: string, targetTopicId: string): Promise<TopicDto> {
@@ -899,10 +1024,13 @@ export class RadarService {
       .returning();
 
     await this.db.delete(radarTopic).where(eq(radarTopic.id, sourceId));
+    await this.setPinnedId('topic', sourceId, false);
 
+    const store = await this.getPinnedStore();
+    const targetPinned = store.topicIds.includes(targetTopicId);
     const logs: TopicLogDto[] = await this.getTopicLogs(targetTopicId);
     this.logger.log(`Merged topic ${sourceId} into ${targetTopicId}`);
-    return this.toTopicDto(updatedTarget[0], logs);
+    return this.toTopicDto(updatedTarget[0], logs, targetPinned);
   }
 
   async deleteTopic(id: string): Promise<DeleteTopicResponse> {
@@ -923,6 +1051,7 @@ export class RadarService {
 
     await this.db.delete(radarTopicLog).where(eq(radarTopicLog.topicId, id));
     await this.db.delete(radarTopic).where(eq(radarTopic.id, id));
+    await this.setPinnedId('topic', id, false);
 
     this.logger.log(`Deleted topic ${id}`);
     return { ok: true, id };

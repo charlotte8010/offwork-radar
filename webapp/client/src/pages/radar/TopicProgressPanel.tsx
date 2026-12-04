@@ -12,6 +12,7 @@ import {
   Link2,
   PauseCircle,
   Pencil,
+  Pin,
   Plus,
   Trash2,
   X,
@@ -30,6 +31,7 @@ import TopicContactsEditor, {
   contactRoleBadgeClass,
   mergePendingContact,
 } from './TopicContactsEditor';
+import { renderRichText } from './textUtils';
 
 type TopicFilterTab = 'ongoing' | 'blocked' | 'on_hold' | 'done' | 'all';
 type TopicViewMode = 'split' | 'cards';
@@ -50,6 +52,7 @@ interface TopicProgressPanelProps {
   onAssignTodoTopic: (todoId: string, topicId: string | null) => Promise<void>;
   onOpenImage: (images: RadarImageRef[], index: number, title: string) => void;
   onOpenSuggestModal: () => void;
+  onTogglePinTopic: (topic: TopicDto) => Promise<void>;
   toLingxiUrl: (url: string) => string;
   shouldOpenBlank: (rawUrl: string) => boolean;
 }
@@ -123,6 +126,7 @@ export default function TopicProgressPanel({
   onAssignTodoTopic,
   onOpenImage,
   onOpenSuggestModal,
+  onTogglePinTopic,
   toLingxiUrl,
   shouldOpenBlank,
 }: TopicProgressPanelProps) {
@@ -243,13 +247,18 @@ export default function TopicProgressPanel({
   }, [formalTopics]);
 
   const filteredTopics: TopicDto[] = useMemo(() => {
-    return formalTopics.filter((tp: TopicDto) => {
-      if (filterTab === 'ongoing') return tp.status === 'active' || tp.status === 'blocked';
-      if (filterTab === 'blocked') return tp.status === 'blocked';
-      if (filterTab === 'on_hold') return tp.status === 'on_hold';
-      if (filterTab === 'done') return tp.status === 'done';
-      return true;
-    });
+    return formalTopics
+      .filter((tp: TopicDto) => {
+        if (filterTab === 'ongoing') return tp.status === 'active' || tp.status === 'blocked';
+        if (filterTab === 'blocked') return tp.status === 'blocked';
+        if (filterTab === 'on_hold') return tp.status === 'on_hold';
+        if (filterTab === 'done') return tp.status === 'done';
+        return true;
+      })
+      .sort(
+        (a: TopicDto, b: TopicDto) =>
+          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
+      );
   }, [formalTopics, filterTab]);
 
   const prevSelectedIdRef = useRef<string>('');
@@ -637,9 +646,11 @@ export default function TopicProgressPanel({
             ) : (
               <div>
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold text-[#1E293B]">{tp.name}</h3>
+                      <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                        {tp.name}
+                      </h3>
                       <span
                         className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
                       >
@@ -650,7 +661,9 @@ export default function TopicProgressPanel({
                       </span>
                     </div>
                     {tp.summary ? (
-                      <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">{tp.summary}</p>
+                      <p className="mt-1.5 min-w-0 text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                        {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
+                      </p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
                       {tp.leadOwner ? (
@@ -678,6 +691,19 @@ export default function TopicProgressPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      title={tp.pinned ? '取消置顶' : '置顶事项'}
+                      onClick={() => void onTogglePinTopic(tp)}
+                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs transition ${
+                        tp.pinned
+                          ? 'border-[#BFDBFE] bg-[#EFF6FF] font-medium text-[#2563EB]'
+                          : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#2563EB]'
+                      }`}
+                    >
+                      <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                      <span>{tp.pinned ? '已置顶' : '置顶'}</span>
+                    </button>
                     <select
                       aria-label="修改事项状态"
                       value={tp.status}
@@ -1128,13 +1154,15 @@ export default function TopicProgressPanel({
                           className="rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1 leading-relaxed text-[#1E293B]">
+                            <div className="min-w-0 flex-1 leading-relaxed text-[#1E293B] break-words [overflow-wrap:anywhere]">
                               <span
                                 className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${srcMeta.cls}`}
                               >
                                 {srcMeta.label}
                               </span>
-                              <span>{lg.content}</span>
+                              <span>
+                                {renderRichText(lg.content, { toLingxiUrl, shouldOpenBlank })}
+                              </span>
                             </div>
 
                             <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#64748B]">
@@ -1189,8 +1217,8 @@ export default function TopicProgressPanel({
                           </div>
 
                           {showCtx && lg.sourceContext ? (
-                            <div className="mt-2 whitespace-pre-wrap rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 text-[11px] leading-relaxed text-[#475569]">
-                              {lg.sourceContext}
+                            <div className="mt-2 min-w-0 whitespace-pre-wrap rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 text-[11px] leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                              {renderRichText(lg.sourceContext, { toLingxiUrl, shouldOpenBlank })}
                             </div>
                           ) : null}
                         </li>
@@ -1409,18 +1437,34 @@ export default function TopicProgressPanel({
               const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
               const meta = statusMeta(tp.status);
               return (
-                <button
+                <div
                   key={tp.id}
-                  type="button"
                   onClick={() => onSelectTopicId(tp.id)}
                   className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
+                    tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                  } ${
                     selected
                       ? 'border-[#2563EB] bg-[#EFF6FF]/60'
                       : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-[#1E293B]">{tp.name}</span>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1E293B]">
+                      {tp.name}
+                    </span>
+                    <button
+                      type="button"
+                      title={tp.pinned ? '取消置顶' : '置顶事项'}
+                      onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                        e.stopPropagation();
+                        void onTogglePinTopic(tp);
+                      }}
+                      className={`shrink-0 cursor-pointer p-0.5 transition ${
+                        tp.pinned ? 'text-[#2563EB]' : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                      }`}
+                    >
+                      <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                    </button>
                     <span
                       className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
                     >
@@ -1438,7 +1482,7 @@ export default function TopicProgressPanel({
                     </span>
                     <span>更新 {formatShortDate(tp.lastActivityDate)}</span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -1458,7 +1502,9 @@ export default function TopicProgressPanel({
             return (
               <div
                 key={tp.id}
-                className="rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1]"
+                className={`min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
+                  tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <button
@@ -1512,6 +1558,18 @@ export default function TopicProgressPanel({
                   </button>
 
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      title={tp.pinned ? '取消置顶' : '置顶事项'}
+                      onClick={() => void onTogglePinTopic(tp)}
+                      className={`inline-flex h-7 cursor-pointer items-center justify-center rounded-md border px-2 transition ${
+                        tp.pinned
+                          ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]'
+                          : 'border-[#E2E8F0] bg-white text-[#94A3B8] hover:text-[#2563EB]'
+                      }`}
+                    >
+                      <Pin className={`h-3.5 w-3.5 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                    </button>
                     <select
                       aria-label="修改事项状态"
                       value={tp.status}
