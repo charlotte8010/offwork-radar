@@ -29,7 +29,24 @@
       "-dev"
     ],
     "manual_include_ids": [],
-    "manual_exclude_ids": []
+    "manual_exclude_ids": [],
+    "mention_only_keywords": [
+      "打包通知",
+      "打包群",
+      "发布通知",
+      "投放对接"
+    ],
+    "mention_only_ids": []
+  },
+  "relevance_rules": {
+    "role": "产品经理",
+    "keep_at_all": true,
+    "keep_bug_triage": true,
+    "exclude_bystander_topics": [
+      "纯研发服务发版/打包/合分支播报",
+      "纯底层技术运维与参数调优",
+      "纯投放与广告运营日常（返点/对账/归因/回传参数）"
+    ]
   },
   "categories": [
     "版本迭代",

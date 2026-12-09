@@ -204,6 +204,7 @@ def _run_pipeline_unlocked(
         now=now,
         existing_items=cloud_items,
         existing_topics=(cloud_topics_bundle or {}).get("topics"),
+        dismissed_items=prev_state.get("dismissed_items"),
     )
     if analysis.get("llm_warning"):
         warnings.append(str(analysis["llm_warning"]))

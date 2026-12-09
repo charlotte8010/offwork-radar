@@ -106,6 +106,8 @@ def discover_core_groups(
     excl_kw = list(rules.get("exclude_keywords", []))
     manual_inc = set(rules.get("manual_include_ids", []))
     manual_exc = set(rules.get("manual_exclude_ids", []))
+    mention_only_kw = list(rules.get("mention_only_keywords", []))
+    mention_only_ids = set(rules.get("mention_only_ids", []))
 
     core_map: dict[str, dict[str, Any]] = {}
     pinned_p2p: list[dict[str, Any]] = []
@@ -202,8 +204,101 @@ def discover_core_groups(
                 if hit and hit["chat_id"] not in core_map:
                     core_map[hit["chat_id"]] = hit
 
-    core_list = sorted(core_map.values(), key=lambda x: (x["reason"], x["name"]))
+    core_list: list[dict[str, Any]] = []
+    for item in core_map.values():
+        cid = item.get("chat_id", "")
+        is_mention_only = (
+            cid in mention_only_ids or _matches_any(item.get("name", ""), mention_only_kw)
+        ) and (cid not in manual_inc)
+        entry = dict(item)
+        entry["monitor_mode"] = "mention_only" if is_mention_only else "full"
+        if is_mention_only and "仅@我" not in str(entry.get("reason", "")):
+            entry["reason"] = f"{entry.get('reason', '核心群')}·仅@我"
+        core_list.append(entry)
+
+    core_list.sort(key=lambda x: (x["monitor_mode"], x["reason"], x["name"]))
     return core_list, pinned_p2p
+
+
+def annotate_and_filter_group_messages(
+    group_msgs: list[dict[str, Any]],
+    core_groups: list[dict[str, Any]],
+    self_open_id: str,
+    self_name: str,
+    keep_at_all: bool = True,
+) -> list[dict[str, Any]]:
+    """Tag each group message with relevance and keep only direct/participated msgs for mention_only groups."""
+    mention_only_cids = {
+        str(g.get("chat_id", "") or "")
+        for g in core_groups
+        if g.get("monitor_mode") == "mention_only"
+    }
+    clean_self_name = _strip_emoji(self_name)
+
+    def _is_direct_mention(msg: dict[str, Any]) -> bool:
+        raw = str(msg.get("content", "") or "")
+        if not raw:
+            return False
+        if self_open_id and self_open_id in raw:
+            return True
+        if clean_self_name and (f"@{clean_self_name}" in raw or clean_self_name in raw):
+            return True
+        if keep_at_all and ("@_all" in raw or "@所有人" in raw or 'user_id="all"' in raw):
+            return True
+        return False
+
+    by_chat: dict[str, list[dict[str, Any]]] = {}
+    for m in group_msgs:
+        by_chat.setdefault(str(m.get("chat_id", "") or ""), []).append(m)
+
+    result: list[dict[str, Any]] = []
+    for cid, msgs in by_chat.items():
+        self_mids = {
+            str(m.get("message_id", "") or "")
+            for m in msgs
+            if m.get("is_self") and m.get("message_id")
+        }
+        self_threads = {
+            str(m.get("thread_id", "") or "")
+            for m in msgs
+            if m.get("is_self") and m.get("thread_id")
+        }
+        self_times = [
+            dt
+            for m in msgs
+            if m.get("is_self")
+            for dt in (parse_dt(m.get("create_time")),)
+            if dt is not None
+        ]
+
+        is_mention_only_chat = cid in mention_only_cids
+        for m in msgs:
+            is_self = bool(m.get("is_self"))
+            if not is_self and _is_direct_mention(m):
+                relevance = "direct_mention"
+            else:
+                reply_to = str(m.get("reply_to", "") or "")
+                thread_id = str(m.get("thread_id", "") or "")
+                cdt = parse_dt(m.get("create_time"))
+                near_self = bool(
+                    cdt and any(abs((cdt - st).total_seconds()) <= 300 for st in self_times)
+                )
+                if (
+                    is_self
+                    or (reply_to and reply_to in self_mids)
+                    or (thread_id and thread_id in self_threads)
+                    or near_self
+                ):
+                    relevance = "self_participated"
+                else:
+                    relevance = "bystander"
+
+            m["relevance"] = relevance
+            if is_mention_only_chat and relevance == "bystander":
+                continue
+            result.append(m)
+
+    return result
 
 
 def _extract_image_keys(content: str, msg_type: str) -> list[str]:
@@ -461,6 +556,15 @@ def collect_signals(
             else:
                 group_msgs.extend(msgs)
 
+        keep_at_all = bool(cfg.get("relevance_rules", {}).get("keep_at_all", True))
+        group_msgs = annotate_and_filter_group_messages(
+            group_msgs,
+            core_groups,
+            self_open_id=self_open_id,
+            self_name=self_name,
+            keep_at_all=keep_at_all,
+        )
+
         seen_msg_ids = {m["message_id"] for m in (*self_msgs, *p2p_msgs, *group_msgs) if m["message_id"]}
         at_res = f_at.result()
         if at_res.get("ok"):
@@ -477,7 +581,9 @@ def collect_signals(
                     continue
                 seen_msg_ids.add(mid)
                 cname = m.get("chat_name") or cid or "群聊(@我)"
-                mention_msgs.append(_normalize_msg(m, cid, cname, "mention", self_open_id))
+                norm_m = _normalize_msg(m, cid, cname, "mention", self_open_id)
+                norm_m["relevance"] = "direct_mention"
+                mention_msgs.append(norm_m)
         else:
             warnings.append(f"检索@我消息失败: {at_res.get('error', {}).get('message', '')}")
 

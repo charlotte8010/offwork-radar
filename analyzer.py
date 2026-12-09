@@ -44,6 +44,63 @@ STANDUP_KINDS = ("个人备忘", "需协调", "明日重点", "今日进展")
 
 LLM_PROVIDERS = ("auto", "openai_compatible", "claude_cli", "rule")
 
+_BUG_SIGNAL_RE = re.compile(
+    r"(?i)(bug|报错|异常|崩溃|闪退|卡死|故障|告警|拒审|阻塞|中断|无法|失败|打不开|白屏|不显示|(?:bug|线上|紧急)修复|排查|hotfix)"
+)
+_SERVICE_DEPLOY_RE = re.compile(
+    r"(?i)(?:^|[\s:：\]])(?:\*\*|[a-z0-9])*[a-z][a-z0-9_-]{2,}(?:server|service|admin|fe|web|api|live|app|gateway|worker|job)\b\s*(?:上线|发版|发布|部署|热更|灰度)"
+)
+_BUNDLED_NOISE_RE = re.compile(
+    r"(?:自动打包|打包成功|打包完成|工作空间都?合并|合入主干|合并分支)"
+)
+
+
+def is_pure_deploy_broadcast(m: dict[str, Any], keep_bug_triage: bool = True) -> bool:
+    """Return True for pure deploy/merge announcements in bystander group messages."""
+    if not isinstance(m, dict):
+        return False
+    if m.get("is_self"):
+        return False
+    if m.get("relevance") in ("direct_mention", "self_participated"):
+        return False
+    if m.get("channel_type") in ("self_memo", "p2p", "mention"):
+        return False
+    txt = strip_emoji(str(m.get("content", "") or ""))
+    if not txt:
+        return False
+    if keep_bug_triage and _BUG_SIGNAL_RE.search(txt):
+        return False
+    return bool(_SERVICE_DEPLOY_RE.search(txt) or _BUNDLED_NOISE_RE.search(txt))
+
+
+def _compact_dismissed_for_prompt(
+    dismissed_items: list[dict[str, Any]] | None,
+    keep_bug_triage: bool = True,
+    limit: int = 12,
+) -> list[str]:
+    if not dismissed_items:
+        return []
+    seen: set[str] = set()
+    picked: list[str] = []
+    for item in reversed(dismissed_items):
+        if not isinstance(item, dict):
+            continue
+        title = strip_emoji(str(item.get("title") or item.get("text") or "")).strip()
+        if not title or len(title) < 6:
+            continue
+        if title.startswith("[个人承诺]") or _STANDALONE_IMAGE_TITLE_RE.search(title):
+            continue
+        if keep_bug_triage and _BUG_SIGNAL_RE.search(title):
+            continue
+        short = title[:80]
+        if short in seen:
+            continue
+        seen.add(short)
+        picked.append(short)
+        if len(picked) >= limit:
+            break
+    return picked
+
 
 def mask_api_key(key: str) -> str:
     """Return a masked representation of an API key without exposing secrets."""
@@ -418,6 +475,7 @@ def rule_fallback_analyze(
     promise_kw = ("我明天", "我晚点", "我待会", "我一会", "我周", "我来", "我去看", "我整理", "我发你", "我同步", "我确认")
     action_kw = ("需要", "麻烦", "请", "帮忙", "确认", "看一下", "同步", "发我", "给出", "补充", "验收", "排期", "下掉", "改一下", "上线", "拒审", "截止")
 
+    keep_bug_triage = bool(cfg.get("relevance_rules", {}).get("keep_bug_triage", True))
     all_chat_msgs = [
         *signals.get("p2p_msgs", []),
         *signals.get("mention_msgs", []),
@@ -431,12 +489,25 @@ def rule_fallback_analyze(
             continue
         is_self = bool(m.get("is_self"))
         ch_type = m.get("channel_type", "")
-        is_promise = is_self and any(k in txt for k in promise_kw)
-        is_request = (not is_self) and (
-            ch_type == "mention"
-            or any(k in txt for k in action_kw)
-            or (("?" in txt or "？" in txt) and len(txt) >= 8)
+        relevance = str(m.get("relevance") or "")
+        is_high_rel = ch_type in ("p2p", "mention") or relevance in (
+            "direct_mention",
+            "self_participated",
         )
+        if not is_high_rel and is_pure_deploy_broadcast(m, keep_bug_triage=keep_bug_triage):
+            continue
+        is_promise = is_self and any(k in txt for k in promise_kw)
+        if is_high_rel:
+            is_request = (not is_self) and (
+                ch_type == "mention"
+                or relevance == "direct_mention"
+                or any(k in txt for k in action_kw)
+                or (("?" in txt or "？" in txt) and len(txt) >= 8)
+            )
+        else:
+            is_request = (not is_self) and bool(
+                keep_bug_triage and _BUG_SIGNAL_RE.search(txt) and len(txt) >= 10
+            )
 
         if not (is_promise or is_request):
             continue
@@ -607,7 +678,13 @@ def _build_llm_prompt(
     now: datetime,
     existing_items: list[dict[str, Any]] | None = None,
     existing_topics: list[dict[str, Any]] | None = None,
+    dismissed_items: list[dict[str, Any]] | None = None,
 ) -> str:
+    rel_rules = cfg.get("relevance_rules") if isinstance(cfg.get("relevance_rules"), dict) else {}
+    user_role = str(rel_rules.get("role") or "产品经理").strip() or "产品经理"
+    keep_bug_triage = bool(rel_rules.get("keep_bug_triage", True))
+    exclude_topics = list(rel_rules.get("exclude_bystander_topics") or [])
+
     compact_self = [
         {"time": m["create_time"], "text": m["content"][:300], "url": m["app_link"]}
         for m in _merge_self_memos(signals.get("self_msgs", []))
@@ -628,26 +705,55 @@ def _build_llm_prompt(
         for m in signals.get("p2p_msgs", [])
         if _prompt_msg_text(m)
     ][:45]
+
+    rel_weight = {"direct_mention": 0, "self_participated": 1, "bystander": 2}
+    raw_group_candidates: list[dict[str, Any]] = []
+    for m in (*signals.get("mention_msgs", []), *signals.get("group_msgs", [])):
+        if not _prompt_msg_text(m):
+            continue
+        if m.get("sender_type") == "bot" or "打包" in (m.get("sender_name") or ""):
+            continue
+        if is_pure_deploy_broadcast(m, keep_bug_triage=keep_bug_triage):
+            continue
+        raw_group_candidates.append(m)
+
+    raw_group_candidates.sort(
+        key=lambda m: (
+            rel_weight.get(
+                str(m.get("relevance") or ("direct_mention" if m.get("channel_type") == "mention" else "bystander")),
+                2,
+            ),
+            str(m.get("create_time") or ""),
+        )
+    )
     compact_group = [
         {
             "chat": m["chat_name"],
             "sender": "我" if m["is_self"] else m["sender_name"],
+            "relevance": str(
+                m.get("relevance")
+                or ("direct_mention" if m.get("channel_type") == "mention" else "bystander")
+            ),
             "time": m["create_time"],
             "text": _prompt_msg_text(m)[:240],
             "url": m["app_link"],
         }
-        for m in (*signals.get("mention_msgs", []), *signals.get("group_msgs", []))
-        if _prompt_msg_text(m)
-        and m.get("sender_type") != "bot"
-        and "打包" not in (m.get("sender_name") or "")
-    ][:60]
+        for m in raw_group_candidates
+    ][:80]
+
     compact_docs = signals.get("doc_comments", [])[:20]
     compact_existing = _compact_existing_items_for_prompt(existing_items, now)
     compact_topics = _compact_existing_topics_for_prompt(existing_topics)
+    compact_dismissed = _compact_dismissed_for_prompt(
+        dismissed_items, keep_bug_triage=keep_bug_triage
+    )
 
-    payload = {
+    payload: dict[str, Any] = {
         "today": now.strftime("%Y-%m-%d (%A)"),
         "user_name": cfg.get("user", {}).get("name", ""),
+        "user_role": user_role,
+        "keep_bug_triage": keep_bug_triage,
+        "exclude_bystander_topics": exclude_topics,
         "preferred_categories": cfg.get("categories", []),
         "manual_standup_note": standup_note,
         "existing_board_items": compact_existing,
@@ -657,22 +763,26 @@ def _build_llm_prompt(
         "group_and_mention_messages": compact_group,
         "unresolved_doc_comments": compact_docs,
     }
+    if compact_dismissed:
+        payload["recent_user_dismissed_examples"] = compact_dismissed
 
     return (
-        "你是极简高效的个人工作助理。请根据以下增量飞书消息与文档评论，提炼「明日早会发言清单」、「结构化待办清单」以及「专项事项每日进度」。\n"
+        f"你是极简高效的个人工作助理，服务对象是一位「{user_role}」。请根据以下增量飞书消息与文档评论，提炼「明日早会发言清单」、「结构化待办清单」以及「专项事项每日进度」。\n"
         "严格要求：\n"
         "1. 绝对禁止输出任何 Emoji 表情符号（包括对勾、圆点、火苗等符号，一律使用纯中文和标准标点）。\n"
         "2. 仅输出合法 JSON，不要包含 Markdown 代码块包裹或多余解释。\n"
         "3. 去重对齐：existing_board_items 是看板上已经存在的条目（含已归档 done=true 的旧条目）。如果某件事已在 existing_board_items 中存在且没有实质性新进展（尤其是同一条消息或同义复述），严禁重复输出！如果新消息是对某条未完成已有事项的进展补充或口径更新，请在该输出对象中附带 \"merge_into_key\": \"<对应item_key>\"，系统会原地更新而非新建重复卡片。\n"
-        "4. standup 数组置顶明天早会要说的内容：优先拆分 manual_standup_note 和 self_memo_messages 中明确带“早会/明天早会”的条目；再补充 2-4 条今日进展或明日需协调重点。kind 只能是：个人备忘、需协调、明日重点、今日进展。\n"
-        "5. todos 数组提取全部需要本人跟进的工作事项（包含个人备忘、他人明确托付、@我、我发出的承诺如“我明天看/晚点发”、未解决文档评论）。务必忽略纯生活闲聊/情绪吐槽（如非工作寒暄）、自动化打包通知和无明确工作动作的碎句；同一小主题的连续多条备忘应合理合并为清晰条目。\n"
-        "6. category 优先归入 preferred_categories（如 版本迭代、长期规划、渠道与审核、数据复盘、日常协作），如有明显新大主题可新建简短分类名。\n"
-        "7. sub_tag 给出精准短标签（如 V1.5、权限改造、会员权益、应用商店审核、风控策略 等）。\n"
-        "8. due_date 将“明天/周五前/本版本”换算成 YYYY-MM-DD 或节点词，无则填“待定”。prepare 写需提前准备的资料/前置动作，ask_who 写需找谁确认什么（无则写“暂无需追问”）。\n"
-        "9. 事项进度归集：existing_topics 是用户长期跟进的专项清单（如 微信开放平台迁移、小程序迁移、版本进度、2027年度规划 等）。\n"
-        "   - 对于每条 todo，如果明确属于某个专项，填入 topic_key（优先用 existing_topics 中的 key）或 topic_name；零散单次日常事留空。\n"
-        "   - topic_updates 数组提取本次消息中各专项的新进展（含现状/结论/卡点变化，每专项每天 1-2 条精炼进展）：若命中 existing_topics 请填对应 topic_key 且 is_new_topic=false；仅当出现明确需要跨多日持续推进的新大专项（如新渠道迁移、重大专项、新版本周期等）且不在 existing_topics 中时，才设 is_new_topic=true 并给出简洁规范的 topic_name（禁止把一次性日常琐事拆成新专项）。\n"
-        "10. JSON 格式必须为：\n"
+        "4. 必保通道（高召回底线，严禁漏掉）：\n"
+        "   - self_memo_messages、manual_standup_note、p2p_messages（所有私聊）、unresolved_doc_comments 中的全部工作事项均与本人强相关，必须完整提炼；\n"
+        "   - group_and_mention_messages 中 relevance 为 \"direct_mention\"（含@我、点名或@所有人通知）或 \"self_participated\"（我参与的对话）的消息，包含的实质工作/协同/排期/审核/产品/Bug事项必须完整保留，不得误删。\n"
+        "5. 旁观群聊精准降噪（仅作用于 relevance=\"bystander\" 的群消息）：\n"
+        "   - 当 relevance=\"bystander\" 时，结合用户角色「" + user_role + "」过滤纯非本人职责内容，严格排除 exclude_bystander_topics 列出的纯服务上线/打包/合分支播报、纯底层技术运维与参数调优、纯投放与广告运营日常（返点/媒体对账/归因参数/回传门槛），以及群内明确 A @B 对话派活且不需要产品介入的他人事务；\n"
+        "   - 但请务必保留旁观群聊中的线上 Bug 排查、异常告警、功能故障/闪退分析与渠道审核拒审阻塞问题；\n"
+        "   - 若 recent_user_dismissed_examples 存在，请将其视为用户近期手动删除的无关类型负样本，旁观群聊遇到同类纯技术/投放播报直接忽略（不得影响线上 Bug 排查和第 4 条必保通道）。\n"
+        "6. standup 数组置顶明天早会要说的内容：优先拆分 manual_standup_note 和 self_memo_messages 中明确带“早会/明天早会”的条目；再补充 2-4 条今日重要进展或明日需协调重点。kind 只能是：个人备忘、需协调、明日重点、今日进展。\n"
+        "7. todos 数组提取全部需要本人跟进的工作事项（忽略纯生活闲聊、无实质动作的碎句）；category 优先归入 preferred_categories（如 版本迭代、长期规划、渠道与审核、数据复盘、日常协作）；sub_tag 给出精准短标签；due_date 换算成 YYYY-MM-DD 或节点词（无则“待定”）；prepare 写前置动作，ask_who 写需找谁确认什么（无则“暂无需追问”）。\n"
+        "8. 事项进度归集：existing_topics 是用户长期跟进的专项清单。若 todo 明确属于某个专项，填入 topic_key 或 topic_name；topic_updates 数组提取各专项新进展（命中填 topic_key 且 is_new_topic=false；仅当出现明确跨多日持续推进的新大专项时设 is_new_topic=true，禁止把一次性琐事拆成新专项）。\n"
+        "9. JSON 格式必须为：\n"
         '{"standup":[{"kind":"个人备忘","text":"...","source_label":"...","source_url":"...","merge_into_key":""}],'
         '"todos":[{"title":"...","category":"...","sub_tag":"...","priority":"high|medium|low","due_date":"...","prepare":"...","ask_who":"...","is_self_promise":false,"source_label":"...","source_url":"...","merge_into_key":"","topic_key":"","topic_name":""}],'
         '"topic_updates":[{"topic_key":"","topic_name":"...","is_new_topic":false,"category":"...","summary":"一句话当前阶段","owners":"相关人","log_date":"YYYY-MM-DD","progress":"具体进展描述","source_label":"...","source_url":"..."}]}\n\n'
@@ -1513,6 +1623,7 @@ def analyze_signals(
     now: datetime | None = None,
     existing_items: list[dict[str, Any]] | None = None,
     existing_topics: list[dict[str, Any]] | None = None,
+    dismissed_items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run LLM extraction when available, otherwise fall back cleanly to deterministic parser."""
     now = now or datetime.now(TZ_CN)
@@ -1541,6 +1652,7 @@ def analyze_signals(
             now,
             existing_items=existing_items,
             existing_topics=existing_topics,
+            dismissed_items=dismissed_items,
         )
     else:
         prompt = ""
