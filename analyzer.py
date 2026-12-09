@@ -73,33 +73,12 @@ def is_pure_deploy_broadcast(m: dict[str, Any], keep_bug_triage: bool = True) ->
     return bool(_SERVICE_DEPLOY_RE.search(txt) or _BUNDLED_NOISE_RE.search(txt))
 
 
-def _compact_dismissed_for_prompt(
-    dismissed_items: list[dict[str, Any]] | None,
-    keep_bug_triage: bool = True,
-    limit: int = 12,
-) -> list[str]:
-    if not dismissed_items:
-        return []
-    seen: set[str] = set()
-    picked: list[str] = []
-    for item in reversed(dismissed_items):
-        if not isinstance(item, dict):
-            continue
-        title = strip_emoji(str(item.get("title") or item.get("text") or "")).strip()
-        if not title or len(title) < 6:
-            continue
-        if title.startswith("[个人承诺]") or _STANDALONE_IMAGE_TITLE_RE.search(title):
-            continue
-        if keep_bug_triage and _BUG_SIGNAL_RE.search(title):
-            continue
-        short = title[:80]
-        if short in seen:
-            continue
-        seen.add(short)
-        picked.append(short)
-        if len(picked) >= limit:
-            break
-    return picked
+_RESOLVED_CLOSING_RE = re.compile(
+    r"(?i)(?:^|[\s，,。!！?？])(?:ok|okay|好的|好哒|收到|明白|了解|可以|没问题|就这样吧|就这样|不需要(?:额外|再)?(?:考虑|修改|改)?|不用(?:再|额外)?|不看了|太好了|太棒了|已解决|解决了|搞定|完成了|没啥问题|我觉得ok|行的|行|嗯嗯)(?:$|[\s，,。!！?？吧啦了~])"
+)
+_FOLLOWUP_INTENT_RE = re.compile(
+    r"(?:我明天|我晚点|我待会|我一会|我周|我来|我去看|我整理|我发你|我同步|我确认|我核对|得跟|要找|还得|再问|待跟进|待确认)"
+)
 
 
 def mask_api_key(key: str) -> str:
@@ -381,6 +360,38 @@ def _infer_ask_and_prepare(text: str, chat_name: str, is_p2p_peer: bool) -> tupl
     return strip_emoji(ask_who), strip_emoji(prepare)
 
 
+def _is_resolved_in_chat(
+    chat_msgs: list[dict[str, Any]],
+    idx: int,
+    is_strong_action: bool,
+) -> bool:
+    """Return True if user already replied and closed the topic without creating a new follow-up."""
+    cur = chat_msgs[idx]
+    cur_dt = parse_dt(cur.get("create_time"))
+    upper = min(len(chat_msgs), idx + 9)
+    for j in range(idx + 1, upper):
+        nxt = chat_msgs[j]
+        nxt_dt = parse_dt(nxt.get("create_time"))
+        if cur_dt and nxt_dt:
+            delta = (nxt_dt - cur_dt).total_seconds()
+            if delta < 0:
+                continue
+            if delta > 1200:
+                break
+        if not nxt.get("is_self"):
+            continue
+        reply_txt = _clean_text_line(nxt.get("content", ""))
+        if not reply_txt:
+            continue
+        if _FOLLOWUP_INTENT_RE.search(reply_txt):
+            return False
+        if not is_strong_action:
+            return True
+        if _RESOLVED_CLOSING_RE.search(reply_txt):
+            return True
+    return False
+
+
 def rule_fallback_analyze(
     signals: dict[str, Any],
     cfg: dict[str, Any],
@@ -476,69 +487,84 @@ def rule_fallback_analyze(
     action_kw = ("需要", "麻烦", "请", "帮忙", "确认", "看一下", "同步", "发我", "给出", "补充", "验收", "排期", "下掉", "改一下", "上线", "拒审", "截止")
 
     keep_bug_triage = bool(cfg.get("relevance_rules", {}).get("keep_bug_triage", True))
-    all_chat_msgs = [
+    raw_chat_msgs = [
         *signals.get("p2p_msgs", []),
         *signals.get("mention_msgs", []),
         *signals.get("group_msgs", []),
     ]
-    for m in all_chat_msgs:
-        txt = _clean_text_line(m.get("content", ""))
-        if not txt or len(txt) < 6:
+    by_chat_fallback: dict[str, list[dict[str, Any]]] = {}
+    seen_fallback_mids: set[str] = set()
+    for m in raw_chat_msgs:
+        mid = str(m.get("message_id", "") or "")
+        if mid and mid in seen_fallback_mids:
             continue
-        if m.get("sender_type") == "bot":
-            continue
-        is_self = bool(m.get("is_self"))
-        ch_type = m.get("channel_type", "")
-        relevance = str(m.get("relevance") or "")
-        is_high_rel = ch_type in ("p2p", "mention") or relevance in (
-            "direct_mention",
-            "self_participated",
-        )
-        if not is_high_rel and is_pure_deploy_broadcast(m, keep_bug_triage=keep_bug_triage):
-            continue
-        is_promise = is_self and any(k in txt for k in promise_kw)
-        if is_high_rel:
-            is_request = (not is_self) and (
-                ch_type == "mention"
-                or relevance == "direct_mention"
-                or any(k in txt for k in action_kw)
-                or (("?" in txt or "？" in txt) and len(txt) >= 8)
-            )
-        else:
-            is_request = (not is_self) and bool(
-                keep_bug_triage and _BUG_SIGNAL_RE.search(txt) and len(txt) >= 10
-            )
+        if mid:
+            seen_fallback_mids.add(mid)
+        ckey = str(m.get("chat_id") or m.get("chat_name") or "")
+        by_chat_fallback.setdefault(ckey, []).append(m)
 
-        if not (is_promise or is_request):
-            continue
-        # Skip short conversational acks
-        if txt in ("好的", "收到", "没问题", "谢谢", "辛苦", "可以", "ok", "OK", "嗯嗯"):
-            continue
+    for ckey, chat_msgs in by_chat_fallback.items():
+        chat_msgs.sort(key=lambda x: str(x.get("create_time", "") or ""))
+        for idx, m in enumerate(chat_msgs):
+            txt = _clean_text_line(m.get("content", ""))
+            if not txt or len(txt) < 6:
+                continue
+            if m.get("sender_type") == "bot":
+                continue
+            is_self = bool(m.get("is_self"))
+            ch_type = m.get("channel_type", "")
+            relevance = str(m.get("relevance") or "")
+            is_high_rel = ch_type in ("p2p", "mention") or relevance in (
+                "direct_mention",
+                "self_participated",
+            )
+            if not is_high_rel and is_pure_deploy_broadcast(m, keep_bug_triage=keep_bug_triage):
+                continue
+            is_promise = is_self and any(k in txt for k in promise_kw)
+            has_action_kw = any(k in txt for k in action_kw)
+            is_rhetorical_q = ("？！" in txt or "！？" in txt or "哈哈" in txt) and not has_action_kw
+            is_question = (not is_rhetorical_q) and ("?" in txt or "？" in txt) and len(txt) >= 8
+            if is_high_rel:
+                is_strong_action = ch_type == "mention" or relevance == "direct_mention" or has_action_kw
+                is_request = (not is_self) and (is_strong_action or is_question)
+            else:
+                is_strong_action = False
+                is_request = (not is_self) and bool(
+                    keep_bug_triage and _BUG_SIGNAL_RE.search(txt) and len(txt) >= 10
+                )
 
-        title = txt if len(txt) <= 72 else (txt[:69] + "...")
-        if is_promise:
-            title = f"[个人承诺] {title}"
-        cat, sub = _infer_category_and_tag(txt, m.get("chat_name", ""), categories)
-        due = _infer_due_date(txt, now)
-        ask_who, prepare = _infer_ask_and_prepare(txt, m.get("chat_name", ""), ch_type == "p2p" and not is_self)
-        sender_label = m.get("sender_name") or "对方"
-        todos.append(
-            {
-                "id": _make_id("td", f"{m.get('chat_name')}_{title}"),
-                "title": title,
-                "category": cat,
-                "sub_tag": sub,
-                "priority": "high" if (ch_type == "mention" or is_promise or due != "待定") else "medium",
-                "due_date": due,
-                "prepare": prepare,
-                "ask_who": ask_who if ask_who != "暂无需追问" else (sender_label if not is_self else "对方确认验收"),
-                "is_self_promise": is_promise,
-                "source_label": f"{m.get('chat_name', '')} · {sender_label}",
-                "source_url": m.get("app_link", ""),
-                "done": False,
-                "created_date": today_str,
-            }
-        )
+            if not (is_promise or is_request):
+                continue
+            # Skip short conversational acks
+            if txt in ("好的", "收到", "没问题", "谢谢", "辛苦", "可以", "ok", "OK", "嗯嗯"):
+                continue
+            if is_request and _is_resolved_in_chat(chat_msgs, idx, is_strong_action):
+                continue
+
+            title = txt if len(txt) <= 72 else (txt[:69] + "...")
+            if is_promise:
+                title = f"[个人承诺] {title}"
+            cat, sub = _infer_category_and_tag(txt, m.get("chat_name", ""), categories)
+            due = _infer_due_date(txt, now)
+            ask_who, prepare = _infer_ask_and_prepare(txt, m.get("chat_name", ""), ch_type == "p2p" and not is_self)
+            sender_label = m.get("sender_name") or "对方"
+            todos.append(
+                {
+                    "id": _make_id("td", f"{m.get('chat_name')}_{title}"),
+                    "title": title,
+                    "category": cat,
+                    "sub_tag": sub,
+                    "priority": "high" if (ch_type == "mention" or is_promise or due != "待定") else "medium",
+                    "due_date": due,
+                    "prepare": prepare,
+                    "ask_who": ask_who if ask_who != "暂无需追问" else (sender_label if not is_self else "对方确认验收"),
+                    "is_self_promise": is_promise,
+                    "source_label": f"{m.get('chat_name', '')} · {sender_label}",
+                    "source_url": m.get("app_link", ""),
+                    "done": False,
+                    "created_date": today_str,
+                }
+            )
 
     # 3. Document comments
     for cm in signals.get("doc_comments", []):
@@ -694,6 +720,10 @@ def _build_llm_prompt(
             compact_self.append({"time": m["create_time"], "text": "[图片消息]", "url": m["app_link"]})
     compact_self.sort(key=lambda x: str(x.get("time", "")))
 
+    p2p_candidates = [
+        m for m in signals.get("p2p_msgs", []) if _prompt_msg_text(m)
+    ]
+    p2p_candidates.sort(key=lambda m: str(m.get("create_time", "") or ""))
     compact_p2p = [
         {
             "chat": m["chat_name"],
@@ -702,9 +732,8 @@ def _build_llm_prompt(
             "text": _prompt_msg_text(m)[:220],
             "url": m["app_link"],
         }
-        for m in signals.get("p2p_msgs", [])
-        if _prompt_msg_text(m)
-    ][:45]
+        for m in p2p_candidates[-60:]
+    ]
 
     rel_weight = {"direct_mention": 0, "self_participated": 1, "bystander": 2}
     raw_group_candidates: list[dict[str, Any]] = []
@@ -744,9 +773,6 @@ def _build_llm_prompt(
     compact_docs = signals.get("doc_comments", [])[:20]
     compact_existing = _compact_existing_items_for_prompt(existing_items, now)
     compact_topics = _compact_existing_topics_for_prompt(existing_topics)
-    compact_dismissed = _compact_dismissed_for_prompt(
-        dismissed_items, keep_bug_triage=keep_bug_triage
-    )
 
     payload: dict[str, Any] = {
         "today": now.strftime("%Y-%m-%d (%A)"),
@@ -763,8 +789,6 @@ def _build_llm_prompt(
         "group_and_mention_messages": compact_group,
         "unresolved_doc_comments": compact_docs,
     }
-    if compact_dismissed:
-        payload["recent_user_dismissed_examples"] = compact_dismissed
 
     return (
         f"你是极简高效的个人工作助理，服务对象是一位「{user_role}」。请根据以下增量飞书消息与文档评论，提炼「明日早会发言清单」、「结构化待办清单」以及「专项事项每日进度」。\n"
@@ -772,15 +796,15 @@ def _build_llm_prompt(
         "1. 绝对禁止输出任何 Emoji 表情符号（包括对勾、圆点、火苗等符号，一律使用纯中文和标准标点）。\n"
         "2. 仅输出合法 JSON，不要包含 Markdown 代码块包裹或多余解释。\n"
         "3. 去重对齐：existing_board_items 是看板上已经存在的条目（含已归档 done=true 的旧条目）。如果某件事已在 existing_board_items 中存在且没有实质性新进展（尤其是同一条消息或同义复述），严禁重复输出！如果新消息是对某条未完成已有事项的进展补充或口径更新，请在该输出对象中附带 \"merge_into_key\": \"<对应item_key>\"，系统会原地更新而非新建重复卡片。\n"
-        "4. 必保通道（高召回底线，严禁漏掉）：\n"
-        "   - self_memo_messages、manual_standup_note、p2p_messages（所有私聊）、unresolved_doc_comments 中的全部工作事项均与本人强相关，必须完整提炼；\n"
-        "   - group_and_mention_messages 中 relevance 为 \"direct_mention\"（含@我、点名或@所有人通知）或 \"self_participated\"（我参与的对话）的消息，包含的实质工作/协同/排期/审核/产品/Bug事项必须完整保留，不得误删。\n"
+        "4. 必保通道（高召回底线，严禁漏掉未闭环事项）：\n"
+        "   - self_memo_messages、manual_standup_note、unresolved_doc_comments 中的工作事项必须完整提炼；\n"
+        "   - p2p_messages（所有私聊）与 group_and_mention_messages 中 relevance 为 \"direct_mention\" 或 \"self_participated\" 的消息里，凡是尚未解决的跟进/协同/排期/审核/产品/Bug事项必须完整保留，不得误删；\n"
+        "   - 但必须按时间顺序完整阅读同一会话上下文：如果对方提问、发设计图或确认口径后，后续消息中本人已给出明确答复或双方已达成一致收口（如“ok / 我觉得ok / 就这样 / 不需要额外考虑 / 迁好了 / 太好了”），且没有遗留需要我后续跟进的新动作，属于已当场聊完闭环，严禁生成 todo 待办（仅当结论对 existing_topics 有明确里程碑推进时，才写入简短 topic_updates 或 今日进展）。\n"
         "5. 旁观群聊精准降噪（仅作用于 relevance=\"bystander\" 的群消息）：\n"
-        "   - 当 relevance=\"bystander\" 时，结合用户角色「" + user_role + "」过滤纯非本人职责内容，严格排除 exclude_bystander_topics 列出的纯服务上线/打包/合分支播报、纯底层技术运维与参数调优、纯投放与广告运营日常（返点/媒体对账/归因参数/回传门槛），以及群内明确 A @B 对话派活且不需要产品介入的他人事务；\n"
-        "   - 但请务必保留旁观群聊中的线上 Bug 排查、异常告警、功能故障/闪退分析与渠道审核拒审阻塞问题；\n"
-        "   - 若 recent_user_dismissed_examples 存在，请将其视为用户近期手动删除的无关类型负样本，旁观群聊遇到同类纯技术/投放播报直接忽略（不得影响线上 Bug 排查和第 4 条必保通道）。\n"
+        "   - 当 relevance=\"bystander\" 时，结合用户角色「" + user_role + "」仅根据 exclude_bystander_topics 过滤纯非本人职责内容（纯单个服务上线/打包/合分支播报、纯底层技术运维与参数调优、纯投放与广告运营日常如返点/媒体对账/归因/回传参数，以及群内明确 A @B 对话派活且不需要产品介入的他人事务）；\n"
+        "   - 务必保留旁观群聊中的线上 Bug 排查、异常告警、功能故障/闪退分析与渠道审核拒审阻塞问题，以及产品版本上线/全量进度同步和与 existing_topics（当前在跟事项）相关的实质进展。\n"
         "6. standup 数组置顶明天早会要说的内容：优先拆分 manual_standup_note 和 self_memo_messages 中明确带“早会/明天早会”的条目；再补充 2-4 条今日重要进展或明日需协调重点。kind 只能是：个人备忘、需协调、明日重点、今日进展。\n"
-        "7. todos 数组提取全部需要本人跟进的工作事项（忽略纯生活闲聊、无实质动作的碎句）；category 优先归入 preferred_categories（如 版本迭代、长期规划、渠道与审核、数据复盘、日常协作）；sub_tag 给出精准短标签；due_date 换算成 YYYY-MM-DD 或节点词（无则“待定”）；prepare 写前置动作，ask_who 写需找谁确认什么（无则“暂无需追问”）。\n"
+        "7. todos 数组仅提取真正需要本人后续跟进的工作事项（严禁把已当场聊完闭环的对话、纯生活闲聊、无实质动作的碎句或仅有 [图片消息] 但上下文无未完待办动作的聊天写入 todos）；category 优先归入 preferred_categories（如 版本迭代、长期规划、渠道与审核、数据复盘、日常协作）；sub_tag 给出精准短标签；due_date 换算成 YYYY-MM-DD 或节点词（无则“待定”）；prepare 写前置动作，ask_who 写需找谁确认什么（无则“暂无需追问”）。\n"
         "8. 事项进度归集：existing_topics 是用户长期跟进的专项清单。若 todo 明确属于某个专项，填入 topic_key 或 topic_name；topic_updates 数组提取各专项新进展（命中填 topic_key 且 is_new_topic=false；仅当出现明确跨多日持续推进的新大专项时设 is_new_topic=true，禁止把一次性琐事拆成新专项）。\n"
         "9. JSON 格式必须为：\n"
         '{"standup":[{"kind":"个人备忘","text":"...","source_label":"...","source_url":"...","merge_into_key":""}],'
@@ -1294,44 +1318,6 @@ def _collect_all_chat_msgs(signals: dict[str, Any]) -> list[dict[str, Any]]:
     return all_msgs
 
 
-def _is_related_image_msg(
-    m: dict[str, Any],
-    self_msg_ids: set[str],
-    replied_by_self: set[str],
-    self_msgs_by_chat: dict[str, list[dict[str, Any]]],
-    user_name: str,
-    self_open_id: str,
-) -> bool:
-    if m.get("msg_type") == "sticker" or m.get("sender_type") == "bot":
-        return False
-    if not m.get("image_keys"):
-        return False
-    ch_type = m.get("channel_type", "")
-    if ch_type in ("self_memo", "p2p", "mention") or m.get("is_self"):
-        return True
-    if ch_type != "core_group":
-        return False
-
-    mid = str(m.get("message_id", "") or "")
-    reply_to = str(m.get("reply_to", "") or "")
-    raw_content = str(m.get("content", "") or "")
-    if reply_to and reply_to in self_msg_ids:
-        return True
-    if mid and mid in replied_by_self:
-        return True
-    if (user_name and user_name in raw_content) or (self_open_id and self_open_id in raw_content):
-        return True
-
-    cid = str(m.get("chat_id", "") or "")
-    m_dt = parse_dt(m.get("create_time"))
-    if cid and m_dt:
-        for sm in self_msgs_by_chat.get(cid, []):
-            sm_dt = parse_dt(sm.get("create_time"))
-            if sm_dt and abs((sm_dt - m_dt).total_seconds()) <= 300:
-                return True
-    return False
-
-
 def _append_standalone_image_todos(
     result: dict[str, Any],
     signals: dict[str, Any],
@@ -1340,37 +1326,16 @@ def _append_standalone_image_todos(
     now: datetime,
     claimed_keys: set[str],
 ) -> None:
+    """Create standalone image todo cards only for self_memo images; chat images attach to real todos only."""
     all_msgs = _collect_all_chat_msgs(signals)
-    self_msg_ids: set[str] = set()
-    replied_by_self: set[str] = set()
-    self_msgs_by_chat: dict[str, list[dict[str, Any]]] = {}
-    for m in all_msgs:
-        if m.get("is_self"):
-            mid = str(m.get("message_id", "") or "")
-            cid = str(m.get("chat_id", "") or "")
-            if mid:
-                self_msg_ids.add(mid)
-            if m.get("reply_to"):
-                replied_by_self.add(str(m.get("reply_to")))
-            if cid:
-                self_msgs_by_chat.setdefault(cid, []).append(m)
-
-    user_name = str(cfg.get("user", {}).get("name", "") or "")
-    self_open_id = str(cfg.get("user", {}).get("open_id", "") or "")
-
     candidates: list[dict[str, Any]] = []
     for m in all_msgs:
+        if m.get("channel_type") != "self_memo":
+            continue
+        if m.get("msg_type") == "sticker" or m.get("sender_type") == "bot":
+            continue
         keys = [k for k in m.get("image_keys", []) if k not in claimed_keys]
         if not keys:
-            continue
-        if not _is_related_image_msg(
-            m,
-            self_msg_ids,
-            replied_by_self,
-            self_msgs_by_chat,
-            user_name,
-            self_open_id,
-        ):
             continue
         item_m = dict(m)
         item_m["_unclaimed_keys"] = keys
@@ -1575,7 +1540,9 @@ def attach_source_contexts(
 
         stubs: list[dict[str, Any]] = list(item.get("pending_images", []))
         seen_k = {s.get("key") for s in stubs if s.get("key")}
-        for idx in range(start, end):
+        img_start = max(0, hit_idx - 6)
+        img_end = min(len(chat_msgs), hit_idx + 7)
+        for idx in range(img_start, img_end):
             cand = chat_msgs[idx]
             keys = cand.get("image_keys", [])
             if not keys:
