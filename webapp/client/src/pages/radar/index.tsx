@@ -71,6 +71,8 @@ function shouldOpenBlank(rawUrl: string): boolean {
   return !rawUrl.startsWith('https://applink.feishu.cn/') || !isInLarkClient();
 }
 
+type ExitAnimStage = 'checked' | 'collapsing';
+
 export default function RadarPage() {
   const [board, setBoard] = useState<BoardResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -109,8 +111,9 @@ export default function RadarPage() {
   const [menuNewCatName, setMenuNewCatName] = useState<string>('');
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Archiving slide-out animation IDs
-  const [archivingIds, setArchivingIds] = useState<string[]>([]);
+  // Two-stage completion / exit collapse animation state
+  const [exitingStages, setExitingStages] = useState<Record<string, ExitAnimStage>>({});
+  const exitTimersRef = useRef<Map<string, number[]>>(new Map());
   const [expandedContextIds, setExpandedContextIds] = useState<string[]>([]);
 
   // Undo banner state
@@ -166,6 +169,69 @@ export default function RadarPage() {
     setLightboxState({ images, index });
   }, []);
 
+  const clearExitAnim = useCallback((id: string) => {
+    const timers = exitTimersRef.current.get(id);
+    if (timers) {
+      for (const tid of timers) {
+        window.clearTimeout(tid);
+      }
+      exitTimersRef.current.delete(id);
+    }
+    setExitingStages((prev: Record<string, ExitAnimStage>) => {
+      if (!(id in prev)) return prev;
+      const next: Record<string, ExitAnimStage> = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
+  const scheduleExitCollapse = useCallback(
+    (id: string, twoStage: boolean, onDone: () => void) => {
+      clearExitAnim(id);
+      setOpenMenuItemId((prev: string | null) => (prev === id ? null : prev));
+      if (twoStage) {
+        setExitingStages((prev: Record<string, ExitAnimStage>) => ({
+          ...prev,
+          [id]: 'checked',
+        }));
+        const t1: number = window.setTimeout(() => {
+          setExitingStages((prev: Record<string, ExitAnimStage>) => ({
+            ...prev,
+            [id]: 'collapsing',
+          }));
+        }, 90);
+        const t2: number = window.setTimeout(() => {
+          clearExitAnim(id);
+          onDone();
+        }, 390);
+        exitTimersRef.current.set(id, [t1, t2]);
+      } else {
+        setExitingStages((prev: Record<string, ExitAnimStage>) => ({
+          ...prev,
+          [id]: 'collapsing',
+        }));
+        const t: number = window.setTimeout(() => {
+          clearExitAnim(id);
+          onDone();
+        }, 270);
+        exitTimersRef.current.set(id, [t]);
+      }
+    },
+    [clearExitAnim],
+  );
+
+  useEffect(() => {
+    const timersMap = exitTimersRef.current;
+    return () => {
+      for (const list of timersMap.values()) {
+        for (const tid of list) {
+          window.clearTimeout(tid);
+        }
+      }
+      timersMap.clear();
+    };
+  }, []);
+
   const loadBoard = useCallback(async (isRefresh: boolean) => {
     if (isRefresh) {
       setRefreshing(true);
@@ -182,6 +248,17 @@ export default function RadarPage() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  }, []);
+
+  const refreshTopicsSilently = useCallback(async () => {
+    try {
+      const data: BoardResponse = await radarApi.fetchBoard();
+      setBoard((prev: BoardResponse | null) =>
+        prev ? { ...prev, topics: data.topics } : data,
+      );
+    } catch (error) {
+      logger.warn('静默刷新事项进度失败', error);
     }
   }, []);
 
@@ -463,7 +540,14 @@ export default function RadarPage() {
       if (!prev) return prev;
       const patchList = (list: RadarItemDto[]): RadarItemDto[] =>
         list.map((x: RadarItemDto) =>
-          x.id === item.id ? { ...x, done: nextDone, onHold: nextDone ? false : x.onHold } : x,
+          x.id === item.id
+            ? {
+                ...x,
+                done: nextDone,
+                onHold: nextDone ? false : x.onHold,
+                pinned: nextDone ? false : x.pinned,
+              }
+            : x,
         );
       return {
         ...prev,
@@ -489,17 +573,31 @@ export default function RadarPage() {
   }, []);
 
   const handleToggleHold = async (item: RadarItemDto) => {
+    if (exitingStages[item.id]) return;
     const nextHold: boolean = !item.onHold;
-    applyLocalHold(item, nextHold);
+    const useCollapseAnim: boolean =
+      activeMainTab === 'board' && searchQuery.trim().length === 0;
+
+    if (useCollapseAnim) {
+      scheduleExitCollapse(item.id, false, () => {
+        applyLocalHold(item, nextHold);
+      });
+    } else {
+      applyLocalHold(item, nextHold);
+    }
+
     try {
       await radarApi.updateRadarItem(item.id, { onHold: nextHold });
       showBanner(nextHold ? `已挂起「${item.title}」` : `已恢复「${item.title}」`, async () => {
+        clearExitAnim(item.id);
         applyLocalHold(item, !nextHold);
         await radarApi.updateRadarItem(item.id, { onHold: !nextHold });
       });
     } catch (error) {
       logger.error('同步挂起状态失败', error);
-      await loadBoard(true);
+      clearExitAnim(item.id);
+      applyLocalHold(item, !nextHold);
+      setErrorMsg('同步挂起状态失败，请重试');
     }
   };
 
@@ -559,47 +657,69 @@ export default function RadarPage() {
 
   const handleToggleDone = async (item: RadarItemDto) => {
     const nextDone: boolean = !item.done;
+    const useCollapseAnim: boolean =
+      activeMainTab === 'board' && searchQuery.trim().length === 0;
 
     if (nextDone) {
-      if (archivingIds.includes(item.id)) return;
-      setArchivingIds((prev: string[]) => [...prev, item.id]);
-
-      window.setTimeout(() => {
+      if (exitingStages[item.id]) return;
+      if (useCollapseAnim) {
+        scheduleExitCollapse(item.id, true, () => {
+          applyLocalDone(item, true);
+        });
+      } else {
         applyLocalDone(item, true);
-        setArchivingIds((prev: string[]) => prev.filter((id: string) => id !== item.id));
-      }, 280);
+      }
 
       try {
         await radarApi.updateRadarItem(item.id, { done: true });
         if (item.topicId) {
-          void loadBoard(true);
+          void refreshTopicsSilently();
         }
         showBanner(`已归档「${item.title}」`, async () => {
+          clearExitAnim(item.id);
           applyLocalDone(item, false);
           await radarApi.updateRadarItem(item.id, { done: false });
           if (item.topicId) {
-            void loadBoard(true);
+            void refreshTopicsSilently();
           }
         });
       } catch (error) {
         logger.error('同步归档状态失败', error);
-        setArchivingIds((prev: string[]) => prev.filter((id: string) => id !== item.id));
-        await loadBoard(true);
+        clearExitAnim(item.id);
+        applyLocalDone(item, false);
+        setErrorMsg('同步归档状态失败，请重试');
       }
       return;
     }
 
     // Restore from archive back to active list
-    applyLocalDone(item, false);
+    if (exitingStages[item.id]) return;
+    if (useCollapseAnim && isArchiveView) {
+      scheduleExitCollapse(item.id, false, () => {
+        applyLocalDone(item, false);
+      });
+    } else {
+      clearExitAnim(item.id);
+      applyLocalDone(item, false);
+    }
     try {
       await radarApi.updateRadarItem(item.id, { done: false });
+      if (item.topicId) {
+        void refreshTopicsSilently();
+      }
       showBanner(`已恢复「${item.title}」`, async () => {
+        clearExitAnim(item.id);
         applyLocalDone(item, true);
         await radarApi.updateRadarItem(item.id, { done: true });
+        if (item.topicId) {
+          void refreshTopicsSilently();
+        }
       });
     } catch (error) {
       logger.error('恢复未完成状态失败', error);
-      await loadBoard(true);
+      clearExitAnim(item.id);
+      applyLocalDone(item, true);
+      setErrorMsg('恢复未完成状态失败，请重试');
     }
   };
 
@@ -1319,43 +1439,62 @@ export default function RadarPage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div>
                 {activeStandup.length === 0 ? (
                   <div className="rounded-md border border-dashed border-[#E2E8F0] p-4 text-center text-xs text-[#64748B]">
                     早会待办已全部完成归档，可在下方随时补充。
                   </div>
                 ) : (
                   activeStandup.map((item: RadarItemDto) => {
-                    const isArchiving: boolean = archivingIds.includes(item.id);
+                    const exitStage: ExitAnimStage | undefined = exitingStages[item.id];
+                    const isCheckedAnim: boolean = exitStage === 'checked';
+                    const isCollapsing: boolean = exitStage === 'collapsing';
+                    const isExiting: boolean = Boolean(exitStage);
                     const isExpanded: boolean = expandedContextIds.includes(item.id);
                     return (
                       <div
                         key={item.id}
-                        onClick={() => void handleToggleDone(item)}
-                        className={`min-w-0 cursor-pointer rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 transition-all duration-300 ease-in hover:border-[#CBD5E1] ${
-                          item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                        } ${
-                          isArchiving
-                            ? 'pointer-events-none translate-x-12 scale-[0.98] opacity-0'
-                            : 'translate-x-0 opacity-100'
+                        className={`grid transition-[grid-template-rows,margin,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          isCollapsing
+                            ? 'pointer-events-none mb-0 grid-rows-[0fr] opacity-0'
+                            : 'mb-2 grid-rows-[1fr] opacity-100 last:mb-0'
                         }`}
                       >
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                            <input
-                              type="checkbox"
-                              checked={item.done || isArchiving}
-                              onClick={(e: React.MouseEvent<HTMLInputElement>) => e.stopPropagation()}
-                              onChange={() => void handleToggleDone(item)}
-                              className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#2563EB]"
-                            />
-                            <span className="mt-0.5 hidden shrink-0 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B] sm:inline-block">
-                              {item.category || '个人备忘'}
-                            </span>
-                            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[#1E293B]">
-                              {renderRichText(item.title, { toLingxiUrl, shouldOpenBlank })}
-                            </span>
-                          </div>
+                        <div className="min-h-0 overflow-hidden">
+                          <div
+                            onClick={() => void handleToggleDone(item)}
+                            className={`min-w-0 cursor-pointer rounded-md border px-3 py-2 transition-[transform,background-color,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                              isCheckedAnim || isCollapsing
+                                ? 'border-[#BBF7D0] bg-[#F0FDF4]'
+                                : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]'
+                            } ${item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
+                              isCollapsing ? 'translate-x-5 scale-[0.985]' : 'translate-x-0 scale-100'
+                            } ${isExiting ? 'pointer-events-none' : ''}`}
+                          >
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={item.done || isExiting}
+                                  onClick={(e: React.MouseEvent<HTMLInputElement>) =>
+                                    e.stopPropagation()
+                                  }
+                                  onChange={() => void handleToggleDone(item)}
+                                  className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#2563EB]"
+                                />
+                                <span className="mt-0.5 hidden shrink-0 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B] sm:inline-block">
+                                  {item.category || '个人备忘'}
+                                </span>
+                                <span
+                                  className={`min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-sm leading-relaxed transition-colors duration-200 ${
+                                    item.done || isExiting
+                                      ? 'text-[#64748B] line-through'
+                                      : 'text-[#1E293B]'
+                                  }`}
+                                >
+                                  {renderRichText(item.title, { toLingxiUrl, shouldOpenBlank })}
+                                </span>
+                              </div>
                           <div
                             className="flex shrink-0 flex-wrap items-center justify-between gap-2 pl-6 text-xs sm:justify-end sm:pl-0 sm:pt-0.5"
                             onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
@@ -1437,6 +1576,8 @@ export default function RadarPage() {
                           </div>
                         </div>
                         {renderContextBox(item)}
+                          </div>
+                        </div>
                       </div>
                     );
                   })
@@ -1820,7 +1961,7 @@ export default function RadarPage() {
               </div>
 
               {/* Todo Rows */}
-              <div className="space-y-2">
+              <div>
                 {filteredItems.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-[#E2E8F0] bg-white p-8 text-center text-xs text-[#64748B]">
                     {isArchiveView
@@ -1831,46 +1972,61 @@ export default function RadarPage() {
                   </div>
                 ) : (
                   filteredItems.map((item: RadarItemDto) => {
-                    const isArchiving: boolean = archivingIds.includes(item.id);
+                    const exitStage: ExitAnimStage | undefined = exitingStages[item.id];
+                    const isCheckedAnim: boolean = exitStage === 'checked';
+                    const isCollapsing: boolean = exitStage === 'collapsing';
+                    const isExiting: boolean = Boolean(exitStage);
                     const isMenuOpen: boolean = openMenuItemId === item.id;
                     const isStandupItem: boolean = item.section === 'standup';
 
                     return (
                       <div
                         key={item.id}
-                        className={`relative min-w-0 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-3 transition-all duration-300 ease-in hover:border-[#CBD5E1] ${
-                          item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                        className={`grid transition-[grid-template-rows,margin,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          isMenuOpen ? 'relative z-30' : ''
                         } ${
-                          isMenuOpen ? 'z-30' : ''
-                        } ${
-                          isArchiving
-                            ? 'pointer-events-none translate-x-16 scale-[0.98] opacity-0'
-                            : 'opacity-100'
-                        } ${item.done && !isArchiving ? 'opacity-75' : ''}`}
+                          isCollapsing
+                            ? 'pointer-events-none mb-0 grid-rows-[0fr] opacity-0'
+                            : 'mb-2 grid-rows-[1fr] opacity-100 last:mb-0'
+                        }`}
                       >
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                          <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
-                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                              <input
-                                type="checkbox"
-                                checked={item.done || isArchiving}
-                                onChange={() => void handleToggleDone(item)}
-                                className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#2563EB]"
-                              />
-                              <span
-                                className={`mt-2 h-[7px] w-[7px] shrink-0 rounded-full ${priorityDotClass(
-                                  item.priority,
-                                )}`}
-                              />
-                              <span
-                                onClick={() => void handleToggleDone(item)}
-                                className={`min-w-0 flex-1 cursor-pointer text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] ${
-                                  item.done ? 'text-[#64748B] line-through' : 'text-[#1E293B]'
-                                }`}
-                              >
-                                {renderRichText(item.title, { toLingxiUrl, shouldOpenBlank })}
-                              </span>
-                            </div>
+                        <div className={`min-h-0 ${isMenuOpen ? 'overflow-visible' : 'overflow-hidden'}`}>
+                          <div
+                            className={`relative min-w-0 rounded-lg border px-3.5 py-3 transition-[transform,background-color,border-color,opacity] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                              isCheckedAnim || isCollapsing
+                                ? 'border-[#BBF7D0] bg-[#F0FDF4]'
+                                : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1]'
+                            } ${item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
+                              isCollapsing ? 'translate-x-5 scale-[0.985]' : 'translate-x-0 scale-100'
+                            } ${isExiting ? 'pointer-events-none' : ''} ${
+                              item.done && !isExiting ? 'opacity-75' : ''
+                            }`}
+                          >
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                              <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={item.done || isExiting}
+                                    onChange={() => void handleToggleDone(item)}
+                                    className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#2563EB]"
+                                  />
+                                  <span
+                                    className={`mt-2 h-[7px] w-[7px] shrink-0 rounded-full ${priorityDotClass(
+                                      item.priority,
+                                    )}`}
+                                  />
+                                  <span
+                                    onClick={() => void handleToggleDone(item)}
+                                    className={`min-w-0 flex-1 cursor-pointer text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] transition-colors duration-200 ${
+                                      item.done || isExiting
+                                        ? 'text-[#64748B] line-through'
+                                        : 'text-[#1E293B]'
+                                    }`}
+                                  >
+                                    {renderRichText(item.title, { toLingxiUrl, shouldOpenBlank })}
+                                  </span>
+                                </div>
                             <div className="mt-0.5 flex shrink-0 items-center gap-2 sm:hidden">
                               {!item.done ? (
                                 <button
@@ -2156,6 +2312,8 @@ export default function RadarPage() {
                           </div>
                         ) : null}
                         {renderContextBox(item)}
+                          </div>
+                        </div>
                       </div>
                     );
                   })

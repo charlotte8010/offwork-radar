@@ -404,7 +404,7 @@ export class RadarService {
     const rows: RadarItemRow[] = await this.db
       .select()
       .from(radarItem)
-      .orderBy(asc(radarItem.done), desc(radarItem.createdAt))
+      .orderBy(asc(radarItem.done), desc(radarItem.createdAt), asc(radarItem.id))
       .limit(500);
 
     const standup: RadarItemDto[] = [];
@@ -429,7 +429,10 @@ export class RadarService {
       if (a.pinned && b.pinned) {
         return (pinnedItemIndex.get(a.id) ?? 0) - (pinnedItemIndex.get(b.id) ?? 0);
       }
-      return 0;
+      if (a.createdAt !== b.createdAt) {
+        return b.createdAt.localeCompare(a.createdAt);
+      }
+      return a.id.localeCompare(b.id);
     };
     standup.sort(sortRadarItems);
     todos.sort(sortRadarItems);
