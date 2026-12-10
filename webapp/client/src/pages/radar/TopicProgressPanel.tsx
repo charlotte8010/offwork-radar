@@ -164,6 +164,7 @@ export default function TopicProgressPanel({
 
   // View & mobile drilldown state
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
+  const splitDetailScrollRef = useRef<HTMLDivElement | null>(null);
   // Parent-child folder state
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [addingChildForId, setAddingChildForId] = useState<string>('');
@@ -425,6 +426,12 @@ export default function TopicProgressPanel({
     if (filteredTopics.length === 0) return null;
     return filteredTopics.find((t: TopicDto) => t.id === selectedTopicId) ?? filteredTopics[0];
   }, [filteredTopics, selectedTopicId]);
+
+  useEffect(() => {
+    if (splitDetailScrollRef.current) {
+      splitDetailScrollRef.current.scrollTop = 0;
+    }
+  }, [activeSplitTopic?.id]);
 
   const handleCreateTopic = async () => {
     const cleanName: string = newName.trim();
@@ -2445,9 +2452,9 @@ export default function TopicProgressPanel({
           {/* Desktop View (Split or Cards) */}
           <div className="hidden lg:block">
             {viewMode === 'split' ? (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
                 {/* Left Directory */}
-                <div className="min-w-0 space-y-1.5 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:col-span-4">
+                <div className="min-w-0 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:sticky lg:top-4 lg:col-span-4 lg:h-[calc(100vh-2rem)] lg:max-h-[calc(100vh-2rem)]">
                   {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
                     const selected: boolean = activeSplitTopic?.id === tp.id;
                     const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
@@ -2616,7 +2623,10 @@ export default function TopicProgressPanel({
                 </div>
 
                 {/* Right Detail */}
-                <div className="min-w-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-8">
+                <div
+                  ref={splitDetailScrollRef}
+                  className="min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:sticky lg:top-4 lg:col-span-8 lg:h-[calc(100vh-2rem)] lg:max-h-[calc(100vh-2rem)]"
+                >
                   {activeSplitTopic ? renderTopicDetail(activeSplitTopic) : null}
                 </div>
               </div>
