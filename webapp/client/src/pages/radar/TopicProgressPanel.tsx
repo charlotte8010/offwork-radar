@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { logger } from '@lark-apaas/client-toolkit/logger';
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -160,6 +161,8 @@ export default function TopicProgressPanel({
   const [creatingTopic, setCreatingTopic] = useState<boolean>(false);
   const [aiScanDraft, setAiScanDraft] = useState<TopicAiScanDraft | null>(null);
 
+  // View & mobile drilldown state
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   // Parent-child folder state
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [addingChildForId, setAddingChildForId] = useState<string>('');
@@ -347,6 +350,44 @@ export default function TopicProgressPanel({
   }, [filteredTree]);
 
   const prevSelectedIdRef = useRef<string>('');
+  const prevExternalIdRef = useRef<string>(selectedTopicId);
+
+  // Open detail automatically on mobile only when selectedTopicId is changed externally (e.g. from Todo/Search jump)
+  useEffect(() => {
+    if (selectedTopicId && selectedTopicId !== prevExternalIdRef.current) {
+      setMobileView('detail');
+    }
+    prevExternalIdRef.current = selectedTopicId;
+  }, [selectedTopicId]);
+
+  const openMobileTopicDetail = (topicId: string) => {
+    prevExternalIdRef.current = topicId;
+    const tp = formalTopicById.get(topicId);
+    if (tp?.parentId && collapsedParents[tp.parentId]) {
+      setCollapsedParents((prev: Record<string, boolean>) => ({
+        ...prev,
+        [tp.parentId!]: false,
+      }));
+    }
+    onSelectTopicId(topicId);
+    setMobileView('detail');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleMobileBack = () => {
+    const currentParentId = activeSplitTopic?.parentId;
+    if (currentParentId && formalTopicById.has(currentParentId)) {
+      prevExternalIdRef.current = currentParentId;
+      onSelectTopicId(currentParentId);
+    } else {
+      setMobileView('list');
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   // Keep selectedTopicId aligned with filterTab; only switch tab to 'all' when selectedTopicId itself changed from outside
   useEffect(() => {
@@ -775,8 +816,8 @@ export default function TopicProgressPanel({
     return (
       <div className="space-y-4">
         {/* Topic Header & Inline Edit */}
-        {!hideHeaderInCard ? (
-          <div className="border-b border-[#E2E8F0] pb-3.5">
+        {!hideHeaderInCard || isEditingThis || isMergingThis || isDeletingThis ? (
+          <div className={hideHeaderInCard ? 'space-y-2.5' : 'border-b border-[#E2E8F0] pb-3.5'}>
             {isEditingThis ? (
               <div className="space-y-2.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-3 text-xs">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
@@ -890,7 +931,7 @@ export default function TopicProgressPanel({
               </div>
             ) : (
               <div>
-                {tpParent ? (
+                {!hideHeaderInCard && tpParent ? (
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] text-[#64748B]">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Folder className="h-3.5 w-3.5 text-[#2563EB]" />
@@ -914,132 +955,136 @@ export default function TopicProgressPanel({
                     </button>
                   </div>
                 ) : null}
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                    {!tpParent && hasChildren ? (
-                      <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
-                    ) : null}
-                    <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
-                      {tp.name}
-                    </h3>
-                    <span
-                      className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
-                    >
-                      {meta.label}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                      {tp.category}
-                    </span>
-                  </div>
-
-                  <div className="flex max-w-full flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      title={tp.pinned ? '取消置顶' : '置顶事项'}
-                      onClick={() => void onTogglePinTopic(tp)}
-                      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs transition ${
-                        tp.pinned
-                          ? 'border-[#BFDBFE] bg-[#EFF6FF] font-medium text-[#2563EB]'
-                          : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#2563EB]'
-                      }`}
-                    >
-                      <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
-                      <span>{tp.pinned ? '已置顶' : '置顶'}</span>
-                    </button>
-                    <select
-                      aria-label="修改事项状态"
-                      value={tp.status}
-                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                        void handleChangeTopicStatus(tp, e.target.value as TopicStatus)
-                      }
-                      className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
-                    >
-                      <option value="active">推进中</option>
-                      <option value="blocked">有卡点</option>
-                      <option value="on_hold">已挂起</option>
-                      <option value="done">已完结</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAiScanDraft({
-                          topicId: tp.id,
-                          name: tp.name,
-                          category: tp.category || '版本迭代',
-                          parentId: tp.parentId,
-                          parentName: tpParent?.name || '',
-                          scanPrompt: '',
-                          autoStart: false,
-                        })
-                      }
-                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE]"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      AI 扫描关联
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditTopic(tp)}
-                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      编辑
-                    </button>
-                    {otherFormalTopics.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMergingTopicId(isMergingThis ? '' : tp.id);
-                          setMergeTargetId(otherFormalTopics[0].id);
-                          setDeletingTopicId('');
-                        }}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
-                      >
-                        <GitMerge className="h-3 w-3" />
-                        合并
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeletingTopicId(isDeletingThis ? '' : tp.id);
-                        setMergingTopicId('');
-                      }}
-                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-
-                {tp.summary ? (
-                  <p className="mt-2.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
-                    {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
-                  </p>
-                ) : null}
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
-                  {tp.leadOwner ? (
-                    <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-medium text-[#1E293B]">
-                      负责人：{tp.leadOwner}
-                    </span>
-                  ) : null}
-                  {tp.contacts.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[#64748B]">沟通：</span>
-                      {tp.contacts.map((c: TopicContact, idx: number) => (
+                {!hideHeaderInCard ? (
+                  <>
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        {!tpParent && hasChildren ? (
+                          <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                        ) : null}
+                        <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                          {tp.name}
+                        </h3>
                         <span
-                          key={`${c.role}-${c.name}-${idx}`}
-                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${contactRoleBadgeClass(c.role)}`}
+                          className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
                         >
-                          {c.role} · {c.name}
+                          {meta.label}
                         </span>
-                      ))}
+                        <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                          {tp.category}
+                        </span>
+                      </div>
+
+                      <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          title={tp.pinned ? '取消置顶' : '置顶事项'}
+                          onClick={() => void onTogglePinTopic(tp)}
+                          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs transition ${
+                            tp.pinned
+                              ? 'border-[#BFDBFE] bg-[#EFF6FF] font-medium text-[#2563EB]'
+                              : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#2563EB]'
+                          }`}
+                        >
+                          <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                          <span>{tp.pinned ? '已置顶' : '置顶'}</span>
+                        </button>
+                        <select
+                          aria-label="修改事项状态"
+                          value={tp.status}
+                          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                            void handleChangeTopicStatus(tp, e.target.value as TopicStatus)
+                          }
+                          className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                        >
+                          <option value="active">推进中</option>
+                          <option value="blocked">有卡点</option>
+                          <option value="on_hold">已挂起</option>
+                          <option value="done">已完结</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAiScanDraft({
+                              topicId: tp.id,
+                              name: tp.name,
+                              category: tp.category || '版本迭代',
+                              parentId: tp.parentId,
+                              parentName: tpParent?.name || '',
+                              scanPrompt: '',
+                              autoStart: false,
+                            })
+                          }
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE]"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          AI 扫描关联
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditTopic(tp)}
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          编辑
+                        </button>
+                        {otherFormalTopics.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMergingTopicId(isMergingThis ? '' : tp.id);
+                              setMergeTargetId(otherFormalTopics[0].id);
+                              setDeletingTopicId('');
+                            }}
+                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
+                          >
+                            <GitMerge className="h-3 w-3" />
+                            合并
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletingTopicId(isDeletingThis ? '' : tp.id);
+                            setMergingTopicId('');
+                          }}
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
-                  ) : !tp.leadOwner && tp.owners ? (
-                    <span>相关人：{tp.owners}</span>
-                  ) : null}
-                  <span>最近更新：{tp.lastActivityDate || '暂无'}</span>
-                </div>
+
+                    {tp.summary ? (
+                      <p className="mt-2.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                        {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
+                      </p>
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
+                      {tp.leadOwner ? (
+                        <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-medium text-[#1E293B]">
+                          负责人：{tp.leadOwner}
+                        </span>
+                      ) : null}
+                      {tp.contacts.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[#64748B]">沟通：</span>
+                          {tp.contacts.map((c: TopicContact, idx: number) => (
+                            <span
+                              key={`${c.role}-${c.name}-${idx}`}
+                              className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${contactRoleBadgeClass(c.role)}`}
+                            >
+                              {c.role} · {c.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : !tp.leadOwner && tp.owners ? (
+                        <span>相关人：{tp.owners}</span>
+                      ) : null}
+                      <span>最近更新：{tp.lastActivityDate || '暂无'}</span>
+                    </div>
+                  </>
+                ) : null}
 
                 {isMergingThis ? (
                   <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-xs">
@@ -1112,7 +1157,7 @@ export default function TopicProgressPanel({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {adoptableTopics.length > 0 ? (
-                  <div className="inline-flex items-center gap-1">
+                  <div className="inline-flex min-w-0 max-w-full items-center gap-1">
                     <select
                       value={selectedAdoptId}
                       onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
@@ -1121,7 +1166,7 @@ export default function TopicProgressPanel({
                           [tp.id]: e.target.value,
                         }))
                       }
-                      className="h-7 max-w-[170px] rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB]"
+                      className="h-7 min-w-0 max-w-full rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB] sm:max-w-[170px]"
                     >
                       <option value="">移入已有事项...</option>
                       {adoptableTopics.map((cand: TopicDto) => (
@@ -1247,13 +1292,7 @@ export default function TopicProgressPanel({
                   return (
                     <div
                       key={child.id}
-                      onClick={() => {
-                        setCollapsedParents((prev: Record<string, boolean>) => ({
-                          ...prev,
-                          [tp.id]: false,
-                        }));
-                        onSelectTopicId(child.id);
-                      }}
+                      onClick={() => openMobileTopicDetail(child.id)}
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 transition hover:border-[#BFDBFE] hover:bg-[#EFF6FF]/40"
                     >
                       <div className="min-w-0 flex-1">
@@ -1308,7 +1347,7 @@ export default function TopicProgressPanel({
 
         {/* Remaining Todos Section */}
         <div>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-1.5">
               <h4 className="text-xs font-semibold text-[#1E293B]">
                 当前剩余待办 ({tpTodoEntries.length})
@@ -1319,9 +1358,9 @@ export default function TopicProgressPanel({
                 </span>
               ) : null}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto">
               {parentDirectTodos.length > 0 || unlinkedActiveTodos.length > 0 ? (
-                <div className="inline-flex min-w-0 max-w-full items-center gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
                   <select
                     value={selectedLinkTodoId}
                     onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
@@ -1330,7 +1369,7 @@ export default function TopicProgressPanel({
                         [tp.id]: e.target.value,
                       }))
                     }
-                    className="h-7 min-w-0 max-w-full rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB] sm:max-w-[230px]"
+                    className="h-7 min-w-0 flex-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB] sm:w-auto sm:flex-none sm:max-w-[230px]"
                   >
                     <option value="">关联现有待办...</option>
                     {tpParent && parentDirectTodos.length > 0 ? (
@@ -1409,110 +1448,102 @@ export default function TopicProgressPanel({
               {tpTodoEntries.map(({ todo: td, fromChild }) => {
                 const srcUrl: string = toLingxiUrl(td.sourceUrl);
                 return (
-                  <li key={td.id} className="flex items-start gap-2.5 px-3 py-2 text-xs">
+                  <li key={td.id} className="flex items-start gap-2.5 px-3 py-2.5 text-xs">
                     <button
                       type="button"
                       aria-label={`完成 ${td.title}`}
                       onClick={() => void onToggleTodo(td)}
                       className="mt-0.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-[#CBD5E1] bg-white transition hover:border-[#2563EB]"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                          {fromChild ? (
-                            <button
-                              type="button"
-                              title={`继承自子需求「${fromChild.name}」，点击查看子需求`}
-                              onClick={() => {
-                                setCollapsedParents((prev: Record<string, boolean>) => ({
-                                  ...prev,
-                                  [tp.id]: false,
-                                }));
-                                onSelectTopicId(fromChild.id);
-                              }}
-                              className="shrink-0 cursor-pointer rounded border border-[#C7D2FE] bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
-                            >
-                              {fromChild.name}
-                            </button>
-                          ) : null}
-                          <span className="whitespace-pre-line font-medium leading-snug text-[#1E293B] break-words [overflow-wrap:anywhere]">
-                            {td.title}
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="min-w-0">
+                        {fromChild ? (
+                          <button
+                            type="button"
+                            title={`继承自子需求「${fromChild.name}」，点击查看子需求`}
+                            onClick={() => openMobileTopicDetail(fromChild.id)}
+                            className="mr-1.5 mb-1 inline-block cursor-pointer rounded border border-[#C7D2FE] bg-[#EEF2FF] px-1.5 py-0.5 align-middle text-[10px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                          >
+                            {fromChild.name}
+                          </button>
+                        ) : null}
+                        <span className="whitespace-pre-line font-medium leading-snug text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                          {td.title}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-[#64748B]">
+                        {td.dueDate && td.dueDate !== '待定' ? (
+                          <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 tabular-nums">
+                            截止 {td.dueDate}
                           </span>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
-                          {td.dueDate && td.dueDate !== '待定' ? (
-                            <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 tabular-nums">
-                              截止 {td.dueDate}
-                            </span>
-                          ) : null}
-                          {!fromChild && !tpParent && hasChildren ? (
-                            <select
-                              aria-label="归入子需求"
-                              value=""
-                              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
-                                const childId = e.target.value;
-                                if (childId) {
-                                  void onAssignTodoTopic(td.id, childId);
-                                }
-                              }}
-                              className="h-5 max-w-[110px] cursor-pointer rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1 text-[10px] text-[#475569] outline-none hover:border-[#2563EB] focus:border-[#2563EB]"
-                            >
-                              <option value="">归入子需求...</option>
-                              {tpChildren.map((ch: TopicDto) => (
-                                <option key={ch.id} value={ch.id}>
-                                  {ch.name}
-                                </option>
-                              ))}
-                            </select>
-                          ) : null}
-                          {srcUrl ? (
-                            <a
-                              href={srcUrl}
-                              target={shouldOpenBlank(td.sourceUrl) ? '_blank' : '_self'}
-                              rel="noopener noreferrer"
-                              className="text-[#2563EB] hover:underline"
-                            >
-                              来源
-                            </a>
-                          ) : null}
+                        ) : null}
+                        {!fromChild && !tpParent && hasChildren ? (
+                          <select
+                            aria-label="归入子需求"
+                            value=""
+                            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                              const childId = e.target.value;
+                              if (childId) {
+                                void onAssignTodoTopic(td.id, childId);
+                              }
+                            }}
+                            className="h-5 max-w-[140px] cursor-pointer rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 text-[10px] text-[#475569] outline-none hover:border-[#2563EB] focus:border-[#2563EB]"
+                          >
+                            <option value="">归入子需求...</option>
+                            {tpChildren.map((ch: TopicDto) => (
+                              <option key={ch.id} value={ch.id}>
+                                {ch.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
+                        {srcUrl ? (
+                          <a
+                            href={srcUrl}
+                            target={shouldOpenBlank(td.sourceUrl) ? '_blank' : '_self'}
+                            rel="noopener noreferrer"
+                            className="shrink-0 text-[#2563EB] hover:underline"
+                          >
+                            来源
+                          </a>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => onEditTodo(td)}
+                          className="shrink-0 cursor-pointer hover:text-[#1E293B]"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          title="暂时挂起（不归档，稍后处理）"
+                          onClick={() => void onToggleHoldTodo(td)}
+                          className="shrink-0 cursor-pointer text-[#B45309] hover:underline"
+                        >
+                          挂起
+                        </button>
+                        {fromChild ? (
                           <button
                             type="button"
-                            onClick={() => onEditTodo(td)}
-                            className="cursor-pointer hover:text-[#1E293B]"
+                            title={`从子需求「${fromChild.name}」移回主需求直属`}
+                            onClick={() => void onAssignTodoTopic(td.id, tp.id)}
+                            className="shrink-0 cursor-pointer text-[#64748B] hover:text-[#2563EB]"
                           >
-                            编辑
+                            移回主需求
                           </button>
+                        ) : (
                           <button
                             type="button"
-                            title="暂时挂起（不归档，稍后处理）"
-                            onClick={() => void onToggleHoldTodo(td)}
-                            className="cursor-pointer text-[#B45309] hover:underline"
+                            title="从本事项解绑"
+                            onClick={() => void onAssignTodoTopic(td.id, null)}
+                            className="shrink-0 cursor-pointer text-[#94A3B8] hover:text-[#DC2626]"
                           >
-                            挂起
+                            解绑
                           </button>
-                          {fromChild ? (
-                            <button
-                              type="button"
-                              title={`从子需求「${fromChild.name}」移回主需求直属`}
-                              onClick={() => void onAssignTodoTopic(td.id, tp.id)}
-                              className="cursor-pointer text-[#64748B] hover:text-[#2563EB]"
-                            >
-                              移回主需求
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              title="从本事项解绑"
-                              onClick={() => void onAssignTodoTopic(td.id, null)}
-                              className="cursor-pointer text-[#94A3B8] hover:text-[#DC2626]"
-                            >
-                              解绑
-                            </button>
-                          )}
-                        </div>
+                        )}
                       </div>
                       {td.askWho && td.askWho !== '暂无需追问' ? (
-                        <div className="mt-0.5 whitespace-pre-line text-[11px] text-[#64748B]">
+                        <div className="whitespace-pre-line text-[11px] text-[#64748B] break-words [overflow-wrap:anywhere]">
                           需确认：{td.askWho}
                         </div>
                       ) : null}
@@ -1794,8 +1825,12 @@ export default function TopicProgressPanel({
         </div>
       ) : null}
 
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3">
+      {/* Top Toolbar (collapsed on mobile when drilling into detail) */}
+      <div
+        className={`${
+          mobileView === 'detail' ? 'hidden lg:flex' : 'flex'
+        } flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3`}
+      >
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -1835,8 +1870,8 @@ export default function TopicProgressPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* View Toggle */}
-          <div className="inline-flex rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+          {/* View Toggle (Desktop only) */}
+          <div className="hidden rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 lg:inline-flex">
             <button
               type="button"
               onClick={() => handleChangeViewMode('split')}
@@ -1894,7 +1929,7 @@ export default function TopicProgressPanel({
       </div>
 
       {/* Create New Topic Form */}
-      {showNewTopic ? (
+      {showNewTopic && mobileView !== 'detail' ? (
         <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
             <input
@@ -2028,398 +2063,620 @@ export default function TopicProgressPanel({
         </div>
       ) : null}
 
-      {/* Main Content: Empty / Split / Cards */}
+      {/* Main Content */}
       {filteredTopics.length === 0 ? (
         <div className="rounded-xl border border-[#E2E8F0] bg-white px-6 py-12 text-center text-xs text-[#64748B]">
           当前筛选下暂无追踪事项，可点击右上角「新建事项」或切换至「全部」。
         </div>
-      ) : viewMode === 'split' ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left Directory */}
-          <div className="min-w-0 space-y-1.5 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:col-span-4">
-            {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
-              const selected: boolean = activeSplitTopic?.id === tp.id;
-              const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
-              const childTodosTotal: number = (childrenByParentId.get(tp.id) ?? []).reduce(
-                (acc: number, c: TopicDto) => acc + (activeTodosByTopic.get(c.id)?.length ?? 0),
-                0,
-              );
-              const totalTodosCount: number = tpTodos.length + childTodosTotal;
-              const meta = statusMeta(tp.status);
-              const isCollapsed: boolean = Boolean(collapsedParents[tp.id]);
-              const isFolder: boolean = allChildrenCount > 0;
-              return (
-                <div key={tp.id}>
-                  <div
-                    onClick={() => onSelectTopicId(tp.id)}
-                    className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
-                      tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                    } ${
-                      selected
-                        ? 'border-[#2563EB] bg-[#EFF6FF]/60'
-                        : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex min-w-0 flex-1 items-center gap-1">
-                        {isFolder ? (
-                          <button
-                            type="button"
-                            aria-label={isCollapsed ? '展开子需求' : '收起子需求'}
-                            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                              e.stopPropagation();
-                              toggleCollapseParent(tp.id);
-                            }}
-                            className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0]/70 hover:text-[#1E293B]"
-                          >
-                            {isCollapsed ? (
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        ) : null}
-                        {isFolder ? (
-                          isCollapsed ? (
-                            <Folder className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
-                          ) : (
-                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
-                          )
-                        ) : null}
-                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1E293B]">
-                          {tp.name}
-                        </span>
-                      </div>
-                      {isFolder ? (
-                        <span className="shrink-0 rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
-                          {children.length === allChildrenCount
-                            ? `${allChildrenCount} 项`
-                            : `${children.length}/${allChildrenCount}`}
-                        </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        title={tp.pinned ? '取消置顶' : '置顶事项'}
-                        onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                          e.stopPropagation();
-                          void onTogglePinTopic(tp);
-                        }}
-                        className={`shrink-0 cursor-pointer p-0.5 transition ${
-                          tp.pinned ? 'text-[#2563EB]' : 'text-[#CBD5E1] hover:text-[#2563EB]'
-                        }`}
-                      >
-                        <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
-                      </button>
-                      <span
-                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
-                      >
-                        {meta.label}
-                      </span>
-                    </div>
-                    {tp.summary ? (
-                      <div className="mt-1 truncate text-[11px] text-[#64748B]">{tp.summary}</div>
-                    ) : null}
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#64748B] tabular-nums">
-                      <span className="min-w-0 truncate">
-                        {tp.leadOwner ? `负责人 ${tp.leadOwner} · ` : ''}
-                        {tp.contacts.length > 0 ? `沟通 ${tp.contacts.length} 人 · ` : ''}
-                        剩 {totalTodosCount} 项待办
-                      </span>
-                      <span className="shrink-0">更新 {formatShortDate(tp.lastActivityDate)}</span>
-                    </div>
-                  </div>
-
-                  {!isCollapsed && children.length > 0 ? (
-                    <div className="mt-1 ml-3.5 space-y-1 border-l border-[#E2E8F0] pl-2">
-                      {children.map((child: TopicDto) => {
-                        const childSelected: boolean = activeSplitTopic?.id === child.id;
-                        const childMeta = statusMeta(child.status);
-                        const childTodos: RadarItemDto[] = activeTodosByTopic.get(child.id) ?? [];
-                        return (
-                          <div
-                            key={child.id}
-                            onClick={() => onSelectTopicId(child.id)}
-                            className={`w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
-                              child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                            } ${
-                              childSelected
-                                ? 'border-[#2563EB] bg-[#EFF6FF]/60'
-                                : 'border-transparent bg-[#F8FAFC]/60 hover:bg-[#F1F5F9]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <div className="flex min-w-0 flex-1 items-center gap-1">
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
-                                />
-                                <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#1E293B]">
-                                  {child.name}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                title={child.pinned ? '取消置顶' : '置顶事项'}
-                                onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                                  e.stopPropagation();
-                                  void onTogglePinTopic(child);
-                                }}
-                                className={`shrink-0 cursor-pointer p-0.5 transition ${
-                                  child.pinned
-                                    ? 'text-[#2563EB]'
-                                    : 'text-[#CBD5E1] hover:text-[#2563EB]'
-                                }`}
-                              >
-                                <Pin
-                                  className={`h-2.5 w-2.5 ${child.pinned ? 'fill-[#2563EB]' : ''}`}
-                                />
-                              </button>
-                              <span
-                                className={`shrink-0 rounded border px-1 py-0.5 text-[10px] font-medium ${childMeta.badgeClass}`}
-                              >
-                                {childMeta.label}
-                              </span>
-                            </div>
-                            <div className="mt-1 flex items-center justify-between pl-2.5 text-[11px] text-[#64748B] tabular-nums">
-                              <span className="truncate">
-                                {child.leadOwner ? `${child.leadOwner} · ` : ''}
-                                剩 {childTodos.length} 项待办
-                              </span>
-                              <span className="shrink-0">{formatShortDate(child.lastActivityDate)}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Right Detail */}
-          <div className="min-w-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-8">
-            {activeSplitTopic ? renderTopicDetail(activeSplitTopic) : null}
-          </div>
-        </div>
       ) : (
-        /* Collapsible Card Flow View */
-        <div className="min-w-0 space-y-3">
-          {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
-            const expanded: boolean = expandedCardIds.includes(tp.id);
-            const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
-            const meta = statusMeta(tp.status);
-            const isFolder: boolean = allChildrenCount > 0;
-            const isChildrenCollapsed: boolean = Boolean(collapsedParents[tp.id]);
-
-            const renderCardItem = (cardTp: TopicDto, isChildCard = false) => {
-              const cardExpanded: boolean = expandedCardIds.includes(cardTp.id);
-              const cardDirectTodos: RadarItemDto[] = activeTodosByTopic.get(cardTp.id) ?? [];
-              const cardInheritedTodos: Array<{ todo: RadarItemDto; fromChild: TopicDto }> =
-                !isChildCard
-                  ? (childrenByParentId.get(cardTp.id) ?? []).flatMap((ch: TopicDto) =>
-                      (activeTodosByTopic.get(ch.id) ?? []).map((todo: RadarItemDto) => ({
-                        todo,
-                        fromChild: ch,
-                      })),
-                    )
-                  : [];
-              const cardTodoEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto | null }> = [
-                ...cardDirectTodos.map((todo: RadarItemDto) => ({
-                  todo,
-                  fromChild: null as TopicDto | null,
-                })),
-                ...cardInheritedTodos,
-              ];
-              const cardMeta = statusMeta(cardTp.status);
-              return (
-                <div
-                  key={cardTp.id}
-                  className={`min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
-                    cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                  } ${isChildCard ? 'bg-[#F8FAFC]/50' : ''}`}
-                >
-                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <>
+          {/* Mobile Dedicated Drilldown Flow (Page 1: Main Topics List -> Page 2/3: Detail) */}
+          <div className="min-w-0 lg:hidden">
+            {mobileView === 'detail' && activeSplitTopic ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    onClick={handleMobileBack}
+                    className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-[#2563EB]"
+                  >
+                    <ArrowLeft className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {activeSplitTopic.parentId &&
+                      formalTopicById.has(activeSplitTopic.parentId)
+                        ? `返回 ${formalTopicById.get(activeSplitTopic.parentId)!.name}`
+                        : '返回事项列表'}
+                    </span>
+                  </button>
+                  {activeSplitTopic.parentId && formalTopicById.has(activeSplitTopic.parentId) ? (
                     <button
                       type="button"
-                      onClick={() => toggleExpandCard(cardTp.id)}
-                      className="flex w-full min-w-0 cursor-pointer items-start gap-2 text-left sm:w-auto sm:min-w-[240px] sm:flex-1"
-                    >
-                      <span className="mt-0.5 shrink-0 text-[#64748B]">
-                        {cardExpanded ? (
-                          <ChevronDown className="h-4 w-4" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4" />
-                        )}
-                      </span>
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
-                        {isChildCard ? (
-                          <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
-                        ) : isFolder ? (
-                          <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
-                        ) : null}
-                        <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
-                          {cardTp.name}
-                        </span>
-                        <span
-                          className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
-                        >
-                          {cardMeta.label}
-                        </span>
-                        {!isChildCard && isFolder ? (
-                          <span className="shrink-0 whitespace-nowrap rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
-                            {children.length} 个子需求
-                          </span>
-                        ) : null}
-                        <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                          剩 {cardTodoEntries.length} 项待办
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[#64748B] tabular-nums">
-                          更新 {formatShortDate(cardTp.lastActivityDate)}
-                        </span>
-                      </div>
-                    </button>
-
-                    <div className="flex max-w-full flex-wrap items-center gap-1.5 pl-6 sm:pl-0">
-                      {!isChildCard && children.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleCollapseParent(cardTp.id)}
-                          className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B] hover:bg-[#F1F5F9]"
-                        >
-                          {isChildrenCollapsed ? `展开子需求 (${children.length})` : '收起子需求'}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        title={cardTp.pinned ? '取消置顶' : '置顶事项'}
-                        onClick={() => void onTogglePinTopic(cardTp)}
-                        className={`inline-flex h-7 cursor-pointer items-center justify-center rounded-md border px-2 transition ${
-                          cardTp.pinned
-                            ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]'
-                            : 'border-[#E2E8F0] bg-white text-[#94A3B8] hover:text-[#2563EB]'
-                        }`}
-                      >
-                        <Pin className={`h-3.5 w-3.5 ${cardTp.pinned ? 'fill-[#2563EB]' : ''}`} />
-                      </button>
-                      <select
-                        aria-label="修改事项状态"
-                        value={cardTp.status}
-                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                          void handleChangeTopicStatus(cardTp, e.target.value as TopicStatus)
+                      onClick={() => {
+                        setMobileView('list');
+                        if (typeof window !== 'undefined') {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
                         }
-                        className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B]"
-                      >
-                        <option value="active">推进中</option>
-                        <option value="blocked">有卡点</option>
-                        <option value="on_hold">已挂起</option>
-                        <option value="done">已完结</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => toggleExpandCard(cardTp.id)}
-                        className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#475569] hover:bg-[#F1F5F9]"
-                      >
-                        {cardExpanded ? '收起' : '展开详情'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {cardTp.leadOwner || cardTp.contacts.length > 0 ? (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6 text-[11px]">
-                      {cardTp.leadOwner ? (
-                        <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-medium text-[#1E293B]">
-                          负责人：{cardTp.leadOwner}
-                        </span>
-                      ) : null}
-                      {cardTp.contacts.map((c: TopicContact, idx: number) => (
-                        <span
-                          key={`${c.role}-${c.name}-${idx}`}
-                          className={`rounded border px-1.5 py-0.5 font-medium ${contactRoleBadgeClass(c.role)}`}
-                        >
-                          {c.role} · {c.name}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                  {cardTp.summary ? (
-                    <p
-                      onClick={() => toggleExpandCard(cardTp.id)}
-                      className="mt-1.5 cursor-pointer pl-6 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]"
+                      }}
+                      className="shrink-0 cursor-pointer text-[11px] text-[#64748B] hover:text-[#1E293B]"
                     >
-                      {cardTp.summary}
-                    </p>
+                      全部事项
+                    </button>
                   ) : null}
+                </div>
 
-                  {/* Collapsed Summary Preview */}
-                  {!cardExpanded ? (
-                    <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#F1F5F9] pt-2.5 text-xs md:grid-cols-2">
-                      <div className="min-w-0 space-y-1">
-                        <div className="text-[11px] font-medium text-[#64748B]">最近进度</div>
-                        {cardTp.logs.length > 0 ? (
-                          cardTp.logs.slice(0, 2).map((lg: TopicLogDto) => (
-                            <div key={lg.id} className="truncate text-[#334155]">
-                              <span className="mr-1.5 text-[11px] text-[#64748B] tabular-nums">
-                                {formatShortDate(lg.logDate)}
-                              </span>
-                              {lg.content}
-                            </div>
-                          ))
-                        ) : (
-                          <div className="text-[11px] text-[#94A3B8]">暂无进度记录</div>
-                        )}
+                <div className="min-w-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4">
+                  {renderTopicDetail(activeSplitTopic)}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
+                  const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
+                  const childTodosTotal: number = (childrenByParentId.get(tp.id) ?? []).reduce(
+                    (acc: number, c: TopicDto) => acc + (activeTodosByTopic.get(c.id)?.length ?? 0),
+                    0,
+                  );
+                  const totalTodosCount: number = tpTodos.length + childTodosTotal;
+                  const meta = statusMeta(tp.status);
+                  const isFolder: boolean = allChildrenCount > 0;
+                  return (
+                    <div
+                      key={tp.id}
+                      onClick={() => openMobileTopicDetail(tp.id)}
+                      className={`cursor-pointer rounded-xl border border-[#E2E8F0] bg-white p-3.5 transition active:bg-[#F8FAFC] ${
+                        tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                          {isFolder ? (
+                            <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                          ) : null}
+                          <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                            {tp.name}
+                          </span>
+                          <span
+                            className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                          {tp.pinned ? (
+                            <Pin className="h-3 w-3 shrink-0 fill-[#2563EB] text-[#2563EB]" />
+                          ) : null}
+                        </div>
+                        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#94A3B8]" />
                       </div>
-                      <div className="min-w-0 space-y-1">
-                        <div className="text-[11px] font-medium text-[#64748B]">剩余待办</div>
-                        {cardTodoEntries.length > 0 ? (
-                          cardTodoEntries.slice(0, 3).map(({ todo: td, fromChild }) => (
-                            <div
-                              key={td.id}
-                              className="flex items-center gap-1.5 truncate text-[#334155]"
+
+                      {tp.summary ? (
+                        <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-xs leading-relaxed text-[#64748B]">
+                          {tp.summary}
+                        </p>
+                      ) : null}
+
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isFolder ? (
+                            <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA]">
+                              {allChildrenCount} 个子需求
+                            </span>
+                          ) : null}
+                          {tp.leadOwner ? <span>负责人 {tp.leadOwner}</span> : null}
+                          <span>剩 {totalTodosCount} 项待办</span>
+                        </div>
+                        <span className="shrink-0">更新 {formatShortDate(tp.lastActivityDate)}</span>
+                      </div>
+
+                      {children.length > 0 && filterTab !== 'ongoing' && filterTab !== 'all' ? (
+                        <div
+                          onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
+                          className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2"
+                        >
+                          <span className="text-[11px] text-[#64748B]">命中子需求：</span>
+                          {children.map((ch: TopicDto) => (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => openMobileTopicDetail(ch.id)}
+                              className="cursor-pointer rounded border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#1E293B]"
                             >
-                              <button
-                                type="button"
-                                aria-label={`完成 ${td.title}`}
-                                onClick={() => void onToggleTodo(td)}
-                                className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border border-[#CBD5E1] hover:border-[#2563EB]"
-                              />
-                              {fromChild ? (
-                                <span className="shrink-0 rounded bg-[#EEF2FF] px-1 py-0.5 text-[10px] font-medium text-[#4338CA]">
-                                  {fromChild.name}
+                              {ch.name}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop View (Split or Cards) */}
+          <div className="hidden lg:block">
+            {viewMode === 'split' ? (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                {/* Left Directory */}
+                <div className="min-w-0 space-y-1.5 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:col-span-4">
+                  {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
+                    const selected: boolean = activeSplitTopic?.id === tp.id;
+                    const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
+                    const childTodosTotal: number = (childrenByParentId.get(tp.id) ?? []).reduce(
+                      (acc: number, c: TopicDto) =>
+                        acc + (activeTodosByTopic.get(c.id)?.length ?? 0),
+                      0,
+                    );
+                    const totalTodosCount: number = tpTodos.length + childTodosTotal;
+                    const meta = statusMeta(tp.status);
+                    const isCollapsed: boolean = Boolean(collapsedParents[tp.id]);
+                    const isFolder: boolean = allChildrenCount > 0;
+                    return (
+                      <div key={tp.id}>
+                        <div
+                          onClick={() => onSelectTopicId(tp.id)}
+                          className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
+                            tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                          } ${
+                            selected
+                              ? 'border-[#2563EB] bg-[#EFF6FF]/60'
+                              : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-1">
+                              {isFolder ? (
+                                <button
+                                  type="button"
+                                  aria-label={isCollapsed ? '展开子需求' : '收起子需求'}
+                                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                    e.stopPropagation();
+                                    toggleCollapseParent(tp.id);
+                                  }}
+                                  className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0]/70 hover:text-[#1E293B]"
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              ) : null}
+                              {isFolder ? (
+                                isCollapsed ? (
+                                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                                ) : (
+                                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                                )
+                              ) : null}
+                              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1E293B]">
+                                {tp.name}
+                              </span>
+                            </div>
+                            {isFolder ? (
+                              <span className="shrink-0 rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
+                                {children.length === allChildrenCount
+                                  ? `${allChildrenCount} 项`
+                                  : `${children.length}/${allChildrenCount}`}
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              title={tp.pinned ? '取消置顶' : '置顶事项'}
+                              onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                e.stopPropagation();
+                                void onTogglePinTopic(tp);
+                              }}
+                              className={`shrink-0 cursor-pointer p-0.5 transition ${
+                                tp.pinned ? 'text-[#2563EB]' : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                              }`}
+                            >
+                              <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                            </button>
+                            <span
+                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
+                          {tp.summary ? (
+                            <div className="mt-1 truncate text-[11px] text-[#64748B]">
+                              {tp.summary}
+                            </div>
+                          ) : null}
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#64748B] tabular-nums">
+                            <span className="min-w-0 truncate">
+                              {tp.leadOwner ? `负责人 ${tp.leadOwner} · ` : ''}
+                              {tp.contacts.length > 0 ? `沟通 ${tp.contacts.length} 人 · ` : ''}
+                              剩 {totalTodosCount} 项待办
+                            </span>
+                            <span className="shrink-0">
+                              更新 {formatShortDate(tp.lastActivityDate)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {!isCollapsed && children.length > 0 ? (
+                          <div className="mt-1 ml-3.5 space-y-1 border-l border-[#E2E8F0] pl-2">
+                            {children.map((child: TopicDto) => {
+                              const childSelected: boolean = activeSplitTopic?.id === child.id;
+                              const childMeta = statusMeta(child.status);
+                              const childTodos: RadarItemDto[] =
+                                activeTodosByTopic.get(child.id) ?? [];
+                              return (
+                                <div
+                                  key={child.id}
+                                  onClick={() => onSelectTopicId(child.id)}
+                                  className={`w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
+                                    child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                                  } ${
+                                    childSelected
+                                      ? 'border-[#2563EB] bg-[#EFF6FF]/60'
+                                      : 'border-transparent bg-[#F8FAFC]/60 hover:bg-[#F1F5F9]'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <div className="flex min-w-0 flex-1 items-center gap-1">
+                                      <span
+                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
+                                      />
+                                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#1E293B]">
+                                        {child.name}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      title={child.pinned ? '取消置顶' : '置顶事项'}
+                                      onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                        e.stopPropagation();
+                                        void onTogglePinTopic(child);
+                                      }}
+                                      className={`shrink-0 cursor-pointer p-0.5 transition ${
+                                        child.pinned
+                                          ? 'text-[#2563EB]'
+                                          : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                                      }`}
+                                    >
+                                      <Pin
+                                        className={`h-2.5 w-2.5 ${child.pinned ? 'fill-[#2563EB]' : ''}`}
+                                      />
+                                    </button>
+                                    <span
+                                      className={`shrink-0 rounded border px-1 py-0.5 text-[10px] font-medium ${childMeta.badgeClass}`}
+                                    >
+                                      {childMeta.label}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 flex items-center justify-between pl-2.5 text-[11px] text-[#64748B] tabular-nums">
+                                    <span className="truncate">
+                                      {child.leadOwner ? `${child.leadOwner} · ` : ''}
+                                      剩 {childTodos.length} 项待办
+                                    </span>
+                                    <span className="shrink-0">
+                                      {formatShortDate(child.lastActivityDate)}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Right Detail */}
+                <div className="min-w-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-8">
+                  {activeSplitTopic ? renderTopicDetail(activeSplitTopic) : null}
+                </div>
+              </div>
+            ) : (
+              /* Collapsible Card Flow View */
+              <div className="min-w-0 space-y-3">
+                {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
+                  const expanded: boolean = expandedCardIds.includes(tp.id);
+                  const isFolder: boolean = allChildrenCount > 0;
+                  const isChildrenCollapsed: boolean = Boolean(collapsedParents[tp.id]);
+
+                  const renderCardItem = (cardTp: TopicDto, isChildCard = false) => {
+                    const cardExpanded: boolean = expandedCardIds.includes(cardTp.id);
+                    const cardDirectTodos: RadarItemDto[] = activeTodosByTopic.get(cardTp.id) ?? [];
+                    const cardInheritedTodos: Array<{ todo: RadarItemDto; fromChild: TopicDto }> =
+                      !isChildCard
+                        ? (childrenByParentId.get(cardTp.id) ?? []).flatMap((ch: TopicDto) =>
+                            (activeTodosByTopic.get(ch.id) ?? []).map((todo: RadarItemDto) => ({
+                              todo,
+                              fromChild: ch,
+                            })),
+                          )
+                        : [];
+                    const cardTodoEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto | null }> =
+                      [
+                        ...cardDirectTodos.map((todo: RadarItemDto) => ({
+                          todo,
+                          fromChild: null as TopicDto | null,
+                        })),
+                        ...cardInheritedTodos,
+                      ];
+                    const cardMeta = statusMeta(cardTp.status);
+                    const cardParent = cardTp.parentId
+                      ? formalTopicById.get(cardTp.parentId)
+                      : undefined;
+                    const otherCardTopics = formalTopics.filter((x: TopicDto) => x.id !== cardTp.id);
+                    const isEditingCard = editingTopicId === cardTp.id;
+                    const isMergingCard = mergingTopicId === cardTp.id;
+                    const isDeletingCard = deletingTopicId === cardTp.id;
+
+                    return (
+                      <div
+                        key={cardTp.id}
+                        className={`min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
+                          cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                        } ${isChildCard ? 'bg-[#F8FAFC]/50' : ''}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandCard(cardTp.id)}
+                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                          >
+                            <span className="shrink-0 text-[#64748B]">
+                              {cardExpanded ? (
+                                <ChevronDown className="h-4 w-4" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4" />
+                              )}
+                            </span>
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                              {isChildCard ? (
+                                <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                              ) : isFolder ? (
+                                <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                              ) : null}
+                              <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                                {cardTp.name}
+                              </span>
+                              <span
+                                className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
+                              >
+                                {cardMeta.label}
+                              </span>
+                              {cardExpanded ? (
+                                <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                                  {cardTp.category}
                                 </span>
                               ) : null}
-                              <span className="truncate">{td.title}</span>
+                              {!isChildCard && isFolder && !cardExpanded ? (
+                                <span className="shrink-0 whitespace-nowrap rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
+                                  {children.length} 个子需求
+                                </span>
+                              ) : null}
+                              {!cardExpanded ? (
+                                <>
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                                    剩 {cardTodoEntries.length} 项待办
+                                  </span>
+                                  <span className="shrink-0 whitespace-nowrap text-[11px] text-[#64748B] tabular-nums">
+                                    更新 {formatShortDate(cardTp.lastActivityDate)}
+                                  </span>
+                                </>
+                              ) : null}
                             </div>
-                          ))
+                          </button>
+
+                          <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                            {!isChildCard && !cardExpanded && children.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleCollapseParent(cardTp.id)}
+                                className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B] hover:bg-[#F1F5F9]"
+                              >
+                                {isChildrenCollapsed
+                                  ? `展开子需求 (${children.length})`
+                                  : '收起子需求'}
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              title={cardTp.pinned ? '取消置顶' : '置顶事项'}
+                              onClick={() => void onTogglePinTopic(cardTp)}
+                              className={`inline-flex h-7 cursor-pointer items-center justify-center rounded-md border px-2 transition ${
+                                cardTp.pinned
+                                  ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]'
+                                  : 'border-[#E2E8F0] bg-white text-[#94A3B8] hover:text-[#2563EB]'
+                              }`}
+                            >
+                              <Pin
+                                className={`h-3.5 w-3.5 ${cardTp.pinned ? 'fill-[#2563EB]' : ''}`}
+                              />
+                            </button>
+                            <select
+                              aria-label="修改事项状态"
+                              value={cardTp.status}
+                              onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                                void handleChangeTopicStatus(cardTp, e.target.value as TopicStatus)
+                              }
+                              className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B]"
+                            >
+                              <option value="active">推进中</option>
+                              <option value="blocked">有卡点</option>
+                              <option value="on_hold">已挂起</option>
+                              <option value="done">已完结</option>
+                            </select>
+                            {cardExpanded ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAiScanDraft({
+                                      topicId: cardTp.id,
+                                      name: cardTp.name,
+                                      category: cardTp.category || '版本迭代',
+                                      parentId: cardTp.parentId,
+                                      parentName: cardParent?.name || '',
+                                      scanPrompt: '',
+                                      autoStart: false,
+                                    })
+                                  }
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE]"
+                                >
+                                  <Sparkles className="h-3 w-3" />
+                                  AI 扫描关联
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditTopic(cardTp)}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  编辑
+                                </button>
+                                {otherCardTopics.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMergingTopicId(isMergingCard ? '' : cardTp.id);
+                                      setMergeTargetId(otherCardTopics[0].id);
+                                      setDeletingTopicId('');
+                                    }}
+                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
+                                  >
+                                    <GitMerge className="h-3 w-3" />
+                                    合并
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeletingTopicId(isDeletingCard ? '' : cardTp.id);
+                                    setMergingTopicId('');
+                                  }}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandCard(cardTp.id)}
+                              className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#475569] hover:bg-[#F1F5F9]"
+                            >
+                              {cardExpanded ? '收起' : '展开详情'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {!isEditingCard ? (
+                          <>
+                            {cardTp.summary ? (
+                              <p
+                                onClick={() => toggleExpandCard(cardTp.id)}
+                                className={`mt-2 cursor-pointer pl-6 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere] ${
+                                  cardExpanded ? '' : 'line-clamp-3'
+                                }`}
+                              >
+                                {renderRichText(cardTp.summary, { toLingxiUrl, shouldOpenBlank })}
+                              </p>
+                            ) : null}
+                            {cardTp.leadOwner ||
+                            cardTp.contacts.length > 0 ||
+                            cardTp.owners ||
+                            cardExpanded ? (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-6 text-[11px] text-[#64748B]">
+                                {cardTp.leadOwner ? (
+                                  <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-medium text-[#1E293B]">
+                                    负责人：{cardTp.leadOwner}
+                                  </span>
+                                ) : null}
+                                {cardTp.contacts.length > 0 ? (
+                                  cardTp.contacts.map((c: TopicContact, idx: number) => (
+                                    <span
+                                      key={`${c.role}-${c.name}-${idx}`}
+                                      className={`rounded border px-1.5 py-0.5 font-medium ${contactRoleBadgeClass(c.role)}`}
+                                    >
+                                      {c.role} · {c.name}
+                                    </span>
+                                  ))
+                                ) : !cardTp.leadOwner && cardTp.owners ? (
+                                  <span>相关人：{cardTp.owners}</span>
+                                ) : null}
+                                {cardExpanded ? (
+                                  <span>最近更新：{cardTp.lastActivityDate || '暂无'}</span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : null}
+
+                        {/* Collapsed Summary Preview */}
+                        {!cardExpanded ? (
+                          <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#F1F5F9] pt-2.5 text-xs md:grid-cols-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="text-[11px] font-medium text-[#64748B]">最近进度</div>
+                              {cardTp.logs.length > 0 ? (
+                                cardTp.logs.slice(0, 2).map((lg: TopicLogDto) => (
+                                  <div key={lg.id} className="truncate text-[#334155]">
+                                    <span className="mr-1.5 text-[11px] text-[#64748B] tabular-nums">
+                                      {formatShortDate(lg.logDate)}
+                                    </span>
+                                    {lg.content}
+                                  </div>
+                                ))
+                              ) : (
+                                <div className="text-[11px] text-[#94A3B8]">暂无进度记录</div>
+                              )}
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <div className="text-[11px] font-medium text-[#64748B]">剩余待办</div>
+                              {cardTodoEntries.length > 0 ? (
+                                cardTodoEntries.slice(0, 3).map(({ todo: td, fromChild }) => (
+                                  <div
+                                    key={td.id}
+                                    className="flex items-center gap-1.5 truncate text-[#334155]"
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-label={`完成 ${td.title}`}
+                                      onClick={() => void onToggleTodo(td)}
+                                      className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border border-[#CBD5E1] hover:border-[#2563EB]"
+                                    />
+                                    {fromChild ? (
+                                      <span className="shrink-0 rounded bg-[#EEF2FF] px-1 py-0.5 text-[10px] font-medium text-[#4338CA]">
+                                        {fromChild.name}
+                                      </span>
+                                    ) : null}
+                                    <span className="truncate">{td.title}</span>
+                                  </div>
+                                ))
+                              ) : (
+                                <div className="text-[11px] text-[#94A3B8]">当前已清零</div>
+                              )}
+                            </div>
+                          </div>
                         ) : (
-                          <div className="text-[11px] text-[#94A3B8]">当前已清零</div>
+                          <div className="mt-3 border-t border-[#E2E8F0] pt-4">
+                            {renderTopicDetail(cardTp, true)}
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ) : (
-                    <div className="mt-3 border-t border-[#E2E8F0] pt-4">
-                      {renderTopicDetail(cardTp)}
-                    </div>
-                  )}
-                </div>
-              );
-            };
+                    );
+                  };
 
-            void expanded;
-            void tpTodos;
-            void meta;
-
-            return (
-              <div key={tp.id} className="space-y-2">
-                {renderCardItem(tp, false)}
-                {!isChildrenCollapsed && children.length > 0 ? (
-                  <div className="ml-2.5 space-y-2 border-l-2 border-[#E2E8F0] pl-2.5 sm:ml-5 sm:pl-3">
-                    {children.map((ch: TopicDto) => renderCardItem(ch, true))}
-                  </div>
-                ) : null}
+                  return (
+                    <div key={tp.id} className="space-y-2">
+                      {renderCardItem(tp, false)}
+                      {!expanded && !isChildrenCollapsed && children.length > 0 ? (
+                        <div className="ml-5 space-y-2 border-l-2 border-[#E2E8F0] pl-3">
+                          {children.map((ch: TopicDto) => renderCardItem(ch, true))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        </>
       )}
       {aiScanDraft ? (
         <TopicAiScanModal

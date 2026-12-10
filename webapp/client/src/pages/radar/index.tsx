@@ -1284,7 +1284,7 @@ export default function RadarPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setShowLlmModal(true)}
@@ -1456,7 +1456,7 @@ export default function RadarPage() {
                 .join('、')}
               {suggestedTopics.length > 3 ? ' 等' : ''}），请确认是否纳入追踪或合并。
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowSuggestModal(true)}
@@ -1537,7 +1537,7 @@ export default function RadarPage() {
             {/* Pinned Morning Standup Section (active items only; completed go to Archived tab) */}
             <section className="mb-6 rounded-lg border border-[#BFDBFE] border-t-[3px] border-t-[#2563EB] bg-white p-4">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-semibold text-[#1E293B]">早会</h2>
                   <span className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-xs font-medium text-[#2563EB] tabular-nums">
                     {activeStandup.length} 条待同步
@@ -1726,7 +1726,7 @@ export default function RadarPage() {
             <section>
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-semibold text-[#1E293B]">待办清单</h2>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
