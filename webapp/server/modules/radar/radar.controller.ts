@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
 import {
+  ApplyTopicScanResponse,
   BoardResponse,
   CategoriesResponse,
   DeleteCategoryResponse,
@@ -24,8 +25,10 @@ import {
   TestLlmConfigResponse,
   TopicDto,
   TopicLogDto,
+  TopicScanJobDto,
 } from '@shared/api.interface';
 import {
+  ApplyTopicScanDto,
   CreateCategoryDto,
   CreateRadarItemDto,
   CreateTopicDto,
@@ -35,6 +38,7 @@ import {
   RenameCategoryDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
+  StartTopicScanDto,
   TestLlmConfigDto,
   UpdateLlmConfigDto,
   UpdateRadarItemDto,
@@ -192,5 +196,28 @@ export class RadarController {
   @Delete('topic-logs/:id')
   async deleteTopicLog(@Param('id', ParseUUIDPipe) id: string): Promise<DeleteTopicLogResponse> {
     return this.radarService.deleteTopicLog(id);
+  }
+
+  @Get('topic-scan/status')
+  async getTopicScanStatus(): Promise<TopicScanJobDto> {
+    return this.radarService.getTopicScanStatus();
+  }
+
+  @NeedLogin()
+  @Post('topic-scan/start')
+  async startTopicScan(@Body() dto: StartTopicScanDto): Promise<TopicScanJobDto> {
+    return this.radarService.startTopicScan(dto);
+  }
+
+  @NeedLogin()
+  @Post('topic-scan/todos-only')
+  async scanTopicTodosOnly(@Body() dto: StartTopicScanDto): Promise<TopicScanJobDto> {
+    return this.radarService.scanTopicTodosOnly(dto);
+  }
+
+  @NeedLogin()
+  @Post('topic-scan/apply')
+  async applyTopicScan(@Body() dto: ApplyTopicScanDto): Promise<ApplyTopicScanResponse> {
+    return this.radarService.applyTopicScan(dto);
   }
 }

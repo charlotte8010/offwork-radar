@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException } fr
 import { DRIZZLE_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack-nestjs-core';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
+  ApplyTopicScanResponse,
   BoardResponse,
   CategoriesResponse,
   CoreGroupInfo,
@@ -21,22 +22,30 @@ import {
   TopicContact,
   TopicDto,
   TopicLogDto,
+  TopicScanJobDto,
+  TopicScanMatchedTodo,
+  TopicScanNewTodo,
+  TopicScanPreviewDto,
+  TopicScanProposedLog,
   TopicStatus,
   isLlmProvider,
   isRadarPriority,
   isRadarSection,
   isSyncRequestStatus,
   isTopicLogSource,
+  isTopicScanStatus,
   isTopicStatus,
 } from '@shared/api.interface';
 import { radarItem, radarMeta, radarTopic, radarTopicLog } from '@server/database/schema';
 import {
+  ApplyTopicScanDto,
   CreateRadarItemDto,
   CreateTopicDto,
   CreateTopicLogDto,
   FetchLlmModelsDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
+  StartTopicScanDto,
   TestLlmConfigDto,
   UpdateLlmConfigDto,
   UpdateRadarItemDto,
@@ -54,6 +63,7 @@ const DEFAULT_CATEGORIES: readonly string[] = [
 
 const CATEGORIES_META_KEY = 'categories';
 const SYNC_REQUEST_META_KEY = 'sync_request';
+const TOPIC_SCAN_META_KEY = 'topic_scan_request';
 const LLM_CONFIG_META_KEY = 'llm_config';
 const PINNED_META_KEY = 'pinned_ids';
 const TOPIC_PARENTS_META_KEY = 'topic_parents';
@@ -1909,5 +1919,653 @@ export class RadarService {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private sanitizeTopicScanPreview(raw: unknown): TopicScanPreviewDto | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const rawStatus = typeof obj.suggestedStatus === 'string' ? obj.suggestedStatus : 'active';
+    const suggestedStatus: 'active' | 'blocked' | 'on_hold' | 'done' =
+      rawStatus === 'blocked' || rawStatus === 'on_hold' || rawStatus === 'done'
+        ? rawStatus
+        : 'active';
+
+    const keywords: string[] = Array.isArray(obj.keywords)
+      ? obj.keywords
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 40))
+          .slice(0, 12)
+      : [];
+
+    const warnings: string[] = Array.isArray(obj.warnings)
+      ? obj.warnings
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 200))
+          .slice(0, 10)
+      : [];
+
+    const proposedLogs: TopicScanProposedLog[] = [];
+    if (Array.isArray(obj.proposedLogs)) {
+      for (const item of obj.proposedLogs) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const content = typeof r.content === 'string' ? r.content.trim().slice(0, 2000) : '';
+        if (!content) continue;
+        proposedLogs.push({
+          id:
+            typeof r.id === 'string' && r.id.trim()
+              ? r.id.trim().slice(0, 64)
+              : `plog_${proposedLogs.length + 1}`,
+          logDate:
+            typeof r.logDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.logDate.trim())
+              ? r.logDate.trim()
+              : this.getTodayCnDate(),
+          content,
+          sourceLabel: typeof r.sourceLabel === 'string' ? r.sourceLabel.trim().slice(0, 160) : '',
+          sourceUrl: typeof r.sourceUrl === 'string' ? r.sourceUrl.trim().slice(0, 1000) : '',
+          sourceContext:
+            typeof r.sourceContext === 'string' ? r.sourceContext.trim().slice(0, 4000) : '',
+        });
+        if (proposedLogs.length >= 25) break;
+      }
+    }
+
+    const matchedTodos: TopicScanMatchedTodo[] = [];
+    if (Array.isArray(obj.matchedTodos)) {
+      for (const item of obj.matchedTodos) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const todoId = typeof r.todoId === 'string' ? r.todoId.trim() : '';
+        const title = typeof r.title === 'string' ? r.title.trim().slice(0, 500) : '';
+        if (!todoId || !title) continue;
+        matchedTodos.push({
+          todoId,
+          title,
+          category: typeof r.category === 'string' ? r.category.trim().slice(0, 64) : '日常协作',
+          dueDate: typeof r.dueDate === 'string' ? r.dueDate.trim().slice(0, 32) : '待定',
+          currentTopicId:
+            typeof r.currentTopicId === 'string' && r.currentTopicId.trim()
+              ? r.currentTopicId.trim()
+              : null,
+          currentTopicName:
+            typeof r.currentTopicName === 'string' ? r.currentTopicName.trim().slice(0, 120) : '',
+          reason: typeof r.reason === 'string' ? r.reason.trim().slice(0, 240) : '',
+        });
+        if (matchedTodos.length >= 30) break;
+      }
+    }
+
+    const newTodos: TopicScanNewTodo[] = [];
+    if (Array.isArray(obj.newTodos)) {
+      for (const item of obj.newTodos) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const title = typeof r.title === 'string' ? r.title.trim().slice(0, 500) : '';
+        if (!title) continue;
+        const rawPrio = typeof r.priority === 'string' ? r.priority : 'medium';
+        newTodos.push({
+          id:
+            typeof r.id === 'string' && r.id.trim()
+              ? r.id.trim().slice(0, 64)
+              : `ntodo_${newTodos.length + 1}`,
+          title,
+          category: typeof r.category === 'string' ? r.category.trim().slice(0, 64) : '版本迭代',
+          subTag: typeof r.subTag === 'string' ? r.subTag.trim().slice(0, 64) : '常规',
+          priority: isRadarPriority(rawPrio) ? rawPrio : 'medium',
+          dueDate: typeof r.dueDate === 'string' ? r.dueDate.trim().slice(0, 32) : '待定',
+          prepare: typeof r.prepare === 'string' ? r.prepare.trim().slice(0, 300) : '',
+          askWho: typeof r.askWho === 'string' ? r.askWho.trim().slice(0, 200) : '',
+          sourceLabel: typeof r.sourceLabel === 'string' ? r.sourceLabel.trim().slice(0, 160) : '',
+          sourceUrl: typeof r.sourceUrl === 'string' ? r.sourceUrl.trim().slice(0, 1000) : '',
+          sourceContext:
+            typeof r.sourceContext === 'string' ? r.sourceContext.trim().slice(0, 4000) : '',
+        });
+        if (newTodos.length >= 20) break;
+      }
+    }
+
+    return {
+      cacheKey: typeof obj.cacheKey === 'string' ? obj.cacheKey.trim().slice(0, 80) : '',
+      engine: typeof obj.engine === 'string' ? obj.engine.trim().slice(0, 64) : '',
+      keywords,
+      feishuScannedCount:
+        typeof obj.feishuScannedCount === 'number' && Number.isFinite(obj.feishuScannedCount)
+          ? Math.max(0, Math.round(obj.feishuScannedCount))
+          : 0,
+      feishuChatCount:
+        typeof obj.feishuChatCount === 'number' && Number.isFinite(obj.feishuChatCount)
+          ? Math.max(0, Math.round(obj.feishuChatCount))
+          : 0,
+      todosScannedCount:
+        typeof obj.todosScannedCount === 'number' && Number.isFinite(obj.todosScannedCount)
+          ? Math.max(0, Math.round(obj.todosScannedCount))
+          : 0,
+      suggestedSummary:
+        typeof obj.suggestedSummary === 'string' ? obj.suggestedSummary.trim().slice(0, 1000) : '',
+      suggestedStatus,
+      suggestedLeadOwner:
+        typeof obj.suggestedLeadOwner === 'string' ? obj.suggestedLeadOwner.trim().slice(0, 120) : '',
+      suggestedContacts: this.sanitizeTopicContacts(obj.suggestedContacts as TopicContact[]),
+      proposedLogs,
+      matchedTodos,
+      newTodos,
+      warnings,
+    };
+  }
+
+  private parseTopicScanJob(rawJson: string | null | undefined): TopicScanJobDto {
+    const empty: TopicScanJobDto = {
+      requestId: '',
+      status: 'idle',
+      mode: 'full',
+      topicId: null,
+      name: '',
+      category: '',
+      parentId: null,
+      parentName: '',
+      scanPrompt: '',
+      lookbackDays: 14,
+      reuseCacheKey: '',
+      rerollCount: 0,
+      requestedAt: '',
+      startedAt: '',
+      finishedAt: '',
+      message: '',
+      result: null,
+    };
+    if (!rawJson) return empty;
+    try {
+      const parsed: unknown = JSON.parse(rawJson);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
+      const obj = parsed as Record<string, unknown>;
+      const rawStatus = typeof obj.status === 'string' ? obj.status : 'idle';
+      return {
+        requestId: typeof obj.requestId === 'string' ? obj.requestId : '',
+        status: isTopicScanStatus(rawStatus) ? rawStatus : 'idle',
+        mode: obj.mode === 'todos_only' ? 'todos_only' : 'full',
+        topicId: typeof obj.topicId === 'string' && obj.topicId.trim() ? obj.topicId.trim() : null,
+        name: typeof obj.name === 'string' ? obj.name : '',
+        category: typeof obj.category === 'string' ? obj.category : '',
+        parentId:
+          typeof obj.parentId === 'string' && obj.parentId.trim() ? obj.parentId.trim() : null,
+        parentName: typeof obj.parentName === 'string' ? obj.parentName : '',
+        scanPrompt: typeof obj.scanPrompt === 'string' ? obj.scanPrompt : '',
+        lookbackDays:
+          typeof obj.lookbackDays === 'number' && Number.isFinite(obj.lookbackDays)
+            ? Math.max(1, Math.min(60, Math.round(obj.lookbackDays)))
+            : 14,
+        reuseCacheKey: typeof obj.reuseCacheKey === 'string' ? obj.reuseCacheKey : '',
+        rerollCount:
+          typeof obj.rerollCount === 'number' && Number.isFinite(obj.rerollCount)
+            ? Math.max(0, Math.round(obj.rerollCount))
+            : 0,
+        requestedAt: typeof obj.requestedAt === 'string' ? obj.requestedAt : '',
+        startedAt: typeof obj.startedAt === 'string' ? obj.startedAt : '',
+        finishedAt: typeof obj.finishedAt === 'string' ? obj.finishedAt : '',
+        message: typeof obj.message === 'string' ? obj.message : '',
+        result: this.sanitizeTopicScanPreview(obj.result),
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  private async saveTopicScanJob(job: TopicScanJobDto): Promise<TopicScanJobDto> {
+    const serialized = JSON.stringify(job);
+    const tsDisplay = job.finishedAt || job.startedAt || job.requestedAt;
+    await this.db
+      .insert(radarMeta)
+      .values({
+        metaKey: TOPIC_SCAN_META_KEY,
+        lastRunDisplay: tsDisplay,
+        windowLabel: job.status,
+        coreGroupsJson: serialized,
+      })
+      .onConflictDoUpdate({
+        target: radarMeta.metaKey,
+        set: {
+          lastRunDisplay: tsDisplay,
+          windowLabel: job.status,
+          coreGroupsJson: serialized,
+          updatedAt: new Date(),
+        },
+      });
+    return job;
+  }
+
+  async getTopicScanStatus(): Promise<TopicScanJobDto> {
+    const rows: RadarMetaRow[] = await this.db
+      .select()
+      .from(radarMeta)
+      .where(eq(radarMeta.metaKey, TOPIC_SCAN_META_KEY))
+      .limit(1);
+    if (!rows[0]) return this.parseTopicScanJob('');
+    return this.parseTopicScanJob(rows[0].coreGroupsJson);
+  }
+
+  async startTopicScan(dto: StartTopicScanDto): Promise<TopicScanJobDto> {
+    const cleanName = dto.name.trim();
+    if (!cleanName) {
+      throw new BadRequestException('事项标题不能为空');
+    }
+    let resolvedParentName = (dto.parentName ?? '').trim();
+    if (dto.parentId && !resolvedParentName) {
+      const pRows = await this.db
+        .select({ name: radarTopic.name })
+        .from(radarTopic)
+        .where(eq(radarTopic.id, dto.parentId))
+        .limit(1);
+      if (pRows[0]) {
+        resolvedParentName = pRows[0].name;
+      }
+    }
+
+    const nowMs = Date.now();
+    const isReroll = Boolean(dto.reuseCacheKey && dto.reuseCacheKey.trim());
+    const job: TopicScanJobDto = {
+      requestId: `tscan_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+      status: 'pending',
+      mode: 'full',
+      topicId: dto.topicId ?? null,
+      name: cleanName,
+      category: (dto.category ?? '版本迭代').trim() || '版本迭代',
+      parentId: dto.parentId ?? null,
+      parentName: resolvedParentName,
+      scanPrompt: (dto.scanPrompt ?? '').trim(),
+      lookbackDays: dto.lookbackDays ?? 14,
+      reuseCacheKey: (dto.reuseCacheKey ?? '').trim(),
+      rerollCount: dto.rerollCount ?? 0,
+      requestedAt: new Date(nowMs).toISOString(),
+      startedAt: '',
+      finishedAt: '',
+      message: isReroll
+        ? '已发送快 Roll 提炼请求，正在基于已扫描线索重新整理...'
+        : '已发送定向扫描请求，等待电脑端搜索飞书与待办...',
+      result: null,
+    };
+
+    await this.saveTopicScanJob(job);
+    this.logger.log(`Queued topic AI scan ${job.requestId} (${job.name})`);
+    return job;
+  }
+
+  private extractSimpleKeywords(textParts: string[]): string[] {
+    const joined = textParts.join(' ');
+    const tokens = new Set<string>();
+    const quoted = joined.match(/["'「」『』（）()]+|[^\s/|,，。:：;；]+/g) ?? [];
+    for (const raw of quoted) {
+      const clean = raw.replace(/^["'「『（(]+|["'」』）)]+$/g, '').trim();
+      if (clean.length >= 2 && !['以及', '或者', '相关', '需求', '事项', '版本', '进展'].includes(clean)) {
+        tokens.add(clean);
+      }
+    }
+    // Also extract version tags like V5.7
+    const versions = joined.match(/[vV]\d+(?:\.\d+)?/g) ?? [];
+    for (const v of versions) {
+      tokens.add(v);
+    }
+    return Array.from(tokens).slice(0, 10);
+  }
+
+  async scanTopicTodosOnly(dto: StartTopicScanDto): Promise<TopicScanJobDto> {
+    const cleanName = dto.name.trim();
+    if (!cleanName) {
+      throw new BadRequestException('事项标题不能为空');
+    }
+    const cleanPrompt = (dto.scanPrompt ?? '').trim();
+    const rerollCount = dto.rerollCount ?? 0;
+
+    const [todoRows, topicRows] = await Promise.all([
+      this.db
+        .select()
+        .from(radarItem)
+        .where(and(eq(radarItem.section, 'todo'), eq(radarItem.done, false)))
+        .orderBy(desc(radarItem.createdAt))
+        .limit(120),
+      this.db.select({ id: radarTopic.id, name: radarTopic.name }).from(radarTopic).limit(200),
+    ]);
+
+    const topicNameMap = new Map<string, string>(topicRows.map((r) => [r.id, r.name]));
+    const todoDtos = todoRows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      category: r.category,
+      subTag: r.subTag,
+      dueDate: r.dueDate,
+      prepare: r.prepare,
+      askWho: r.askWho,
+      topicId: r.topicId ?? null,
+      topicName: r.topicId ? topicNameMap.get(r.topicId) ?? '' : '',
+    }));
+
+    const keywords = this.extractSimpleKeywords([cleanName, dto.parentName ?? '', cleanPrompt]);
+    const warnings: string[] = [
+      '本次使用云端仅待办模式（未扫描飞书聊天）；若需一并抓取飞书进展，请确认电脑端监听运行中后点击「重新扫描飞书」。',
+    ];
+
+    let engine = 'cloud-rule';
+    let suggestedSummary = '';
+    let suggestedStatus: 'active' | 'blocked' | 'on_hold' | 'done' = 'active';
+    let suggestedLeadOwner = '';
+    let suggestedContacts: TopicContact[] = [];
+    const matchedTodos: TopicScanMatchedTodo[] = [];
+
+    const storedLlm = await this.getStoredLlmConfig();
+    const endpoint = this.normalizeChatCompletionsUrl(storedLlm.apiBase);
+    if (storedLlm.apiKey && endpoint && /^https?:\/\//i.test(endpoint) && storedLlm.model) {
+      const promptPayload = {
+        topic_name: cleanName,
+        parent_name: dto.parentName ?? '',
+        category: dto.category ?? '版本迭代',
+        scan_prompt: cleanPrompt,
+        reroll_count: rerollCount,
+        todos: todoDtos.map((t) => ({
+          todo_id: t.id,
+          title: t.title,
+          category: t.category,
+          sub_tag: t.subTag,
+          due_date: t.dueDate,
+          prepare: t.prepare,
+          ask_who: t.askWho,
+          current_topic: t.topicName,
+        })),
+      };
+      const llmPrompt =
+        '你是工作看板整理助手。请根据目标事项标题和用户的扫描要求，从已有待办列表 todos 中挑出与该事项最相关的待办，禁止使用任何 Emoji。\n' +
+        '仅输出合法 JSON：{"suggested_summary":"一句话概括待办现状","suggested_status":"active|blocked|on_hold|done","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
+        (rerollCount > 0
+          ? `这是第 ${rerollCount} 次重新提炼（重 Roll），请换更贴合用户要求的角度筛选。\n`
+          : '') +
+        `输入数据：\n${JSON.stringify(promptPayload)}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.max(8000, storedLlm.timeoutSec * 1000));
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${storedLlm.apiKey}`,
+            'User-Agent': 'OffworkRadar/1.0',
+          },
+          body: JSON.stringify({
+            model: storedLlm.model,
+            messages: [{ role: 'user', content: llmPrompt }],
+            temperature: rerollCount > 0 ? 0.35 : 0.15,
+          }),
+          signal: controller.signal,
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            choices?: Array<{ message?: { content?: unknown } }>;
+          };
+          const content =
+            typeof data.choices?.[0]?.message?.content === 'string'
+              ? data.choices[0].message.content
+              : '';
+          const match = content.match(/\{[\s\S]*\}/);
+          if (match) {
+            const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+            engine = `cloud-llm:${storedLlm.model}`;
+            if (typeof parsed.suggested_summary === 'string') {
+              suggestedSummary = parsed.suggested_summary.trim();
+            }
+            if (
+              parsed.suggested_status === 'blocked' ||
+              parsed.suggested_status === 'on_hold' ||
+              parsed.suggested_status === 'done'
+            ) {
+              suggestedStatus = parsed.suggested_status;
+            }
+            if (typeof parsed.suggested_lead_owner === 'string') {
+              suggestedLeadOwner = parsed.suggested_lead_owner.trim();
+            }
+            if (Array.isArray(parsed.suggested_contacts)) {
+              suggestedContacts = this.sanitizeTopicContacts(
+                parsed.suggested_contacts as TopicContact[],
+              );
+            }
+            const byId = new Map(todoDtos.map((t) => [t.id, t]));
+            if (Array.isArray(parsed.matched_todos)) {
+              const seenIds = new Set<string>();
+              for (const mt of parsed.matched_todos) {
+                if (!mt || typeof mt !== 'object') continue;
+                const r = mt as Record<string, unknown>;
+                const tid = typeof r.todo_id === 'string' ? r.todo_id.trim() : '';
+                const todoObj = byId.get(tid);
+                if (!todoObj || seenIds.has(tid)) continue;
+                seenIds.add(tid);
+                matchedTodos.push({
+                  todoId: todoObj.id,
+                  title: todoObj.title,
+                  category: todoObj.category,
+                  dueDate: todoObj.dueDate,
+                  currentTopicId: todoObj.topicId,
+                  currentTopicName: todoObj.topicName,
+                  reason:
+                    typeof r.reason === 'string' && r.reason.trim()
+                      ? r.reason.trim()
+                      : '云端大模型语义匹配',
+                });
+              }
+            }
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Cloud todos-only LLM fallback to rule: ${String(err).slice(0, 120)}`);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    if (engine === 'cloud-rule') {
+      for (const td of todoDtos) {
+        const hay = `${td.title} ${td.subTag} ${td.prepare} ${td.askWho} ${td.category}`.toLowerCase();
+        const hits = keywords.filter((kw) => hay.includes(kw.toLowerCase()));
+        if (hits.length > 0) {
+          matchedTodos.push({
+            todoId: td.id,
+            title: td.title,
+            category: td.category,
+            dueDate: td.dueDate,
+            currentTopicId: td.topicId,
+            currentTopicName: td.topicName,
+            reason: `命中关键词：${hits.slice(0, 3).join('、')}`,
+          });
+        }
+      }
+      if (matchedTodos.length > 0 && !suggestedSummary) {
+        suggestedSummary = `已从当前看板识别出 ${matchedTodos.length} 项关联待办待跟进。`;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const preview: TopicScanPreviewDto = {
+      cacheKey: '',
+      engine,
+      keywords,
+      feishuScannedCount: 0,
+      feishuChatCount: 0,
+      todosScannedCount: todoDtos.length,
+      suggestedSummary,
+      suggestedStatus,
+      suggestedLeadOwner,
+      suggestedContacts,
+      proposedLogs: [],
+      matchedTodos: matchedTodos.slice(0, 25),
+      newTodos: [],
+      warnings,
+    };
+
+    const job: TopicScanJobDto = {
+      requestId: `tscan_todos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      status: 'done',
+      mode: 'todos_only',
+      topicId: dto.topicId ?? null,
+      name: cleanName,
+      category: (dto.category ?? '版本迭代').trim() || '版本迭代',
+      parentId: dto.parentId ?? null,
+      parentName: (dto.parentName ?? '').trim(),
+      scanPrompt: cleanPrompt,
+      lookbackDays: dto.lookbackDays ?? 14,
+      reuseCacheKey: '',
+      rerollCount,
+      requestedAt: nowIso,
+      startedAt: nowIso,
+      finishedAt: nowIso,
+      message: `已完成待办扫描：共匹配 ${preview.matchedTodos.length} 项看板待办`,
+      result: preview,
+    };
+    return job;
+  }
+
+  async applyTopicScan(dto: ApplyTopicScanDto): Promise<ApplyTopicScanResponse> {
+    const cleanName = dto.name.trim();
+    if (!cleanName) {
+      throw new BadRequestException('事项名称不能为空');
+    }
+
+    let targetTopic: TopicDto;
+    let createdTopic = false;
+
+    if (dto.topicId) {
+      const existingRows = await this.db
+        .select()
+        .from(radarTopic)
+        .where(eq(radarTopic.id, dto.topicId))
+        .limit(1);
+      if (!existingRows[0]) {
+        throw new NotFoundException('目标事项不存在');
+      }
+      if (dto.applyMeta) {
+        targetTopic = await this.updateTopic(dto.topicId, {
+          name: cleanName,
+          category: dto.category,
+          status: dto.status,
+          summary: dto.summary,
+          leadOwner: dto.leadOwner,
+          contacts: dto.contacts,
+        });
+      } else {
+        const [logs, pinStore, topicParents] = await Promise.all([
+          this.getTopicLogs(dto.topicId),
+          this.getPinnedStore(),
+          this.getTopicParentsStore(),
+        ]);
+        targetTopic = this.toTopicDto(
+          existingRows[0],
+          logs,
+          pinStore.topicIds.includes(dto.topicId),
+          topicParents[dto.topicId] ?? null,
+        );
+      }
+    } else {
+      targetTopic = await this.createTopic({
+        name: cleanName,
+        category: (dto.category ?? '版本迭代').trim() || '版本迭代',
+        parentId: dto.parentId ?? null,
+        status: dto.applyMeta ? (dto.status ?? 'active') : 'active',
+        summary: dto.applyMeta ? (dto.summary ?? '') : '',
+        leadOwner: dto.applyMeta ? (dto.leadOwner ?? '') : '',
+        contacts: dto.applyMeta ? (dto.contacts ?? []) : [],
+      });
+      createdTopic = true;
+    }
+
+    let logsAdded = 0;
+    let maxLogDate = '';
+    const todayStr = this.getTodayCnDate();
+    for (let idx = 0; idx < dto.logs.length; idx += 1) {
+      const lg = dto.logs[idx];
+      const content = lg.content.trim();
+      if (!content) continue;
+      const logDate = lg.logDate.trim() || todayStr;
+      const rand = Math.random().toString(36).slice(2, 7);
+      const logKey = `tl_aiscan_${Date.now()}_${idx}_${rand}`;
+      await this.db.insert(radarTopicLog).values({
+        logKey,
+        topicId: targetTopic.id,
+        logDate,
+        content,
+        sourceType: 'feishu',
+        sourceLabel: (lg.sourceLabel ?? 'AI定向扫描').trim() || 'AI定向扫描',
+        sourceUrl: (lg.sourceUrl ?? '').trim(),
+        sourceContext: (lg.sourceContext ?? '').trim(),
+        sourceImages: '[]',
+      });
+      logsAdded += 1;
+      if (logDate > maxLogDate) maxLogDate = logDate;
+    }
+    if (maxLogDate) {
+      await this.bumpTopicActivityDate(targetTopic.id, maxLogDate);
+    }
+
+    let todosLinked = 0;
+    const uniqueTodoIds = Array.from(new Set(dto.linkTodoIds.filter((x) => x && x.trim())));
+    if (uniqueTodoIds.length > 0) {
+      const uuidChunks = uniqueTodoIds.map((tid) => sql`${tid}::uuid`);
+      const idListSql = sql.join(uuidChunks, sql`, `);
+      const updatedRows = await this.db
+        .update(radarItem)
+        .set({ topicId: targetTopic.id, updatedAt: new Date() })
+        .where(sql`${radarItem.id} IN (${idListSql})`)
+        .returning({ id: radarItem.id });
+      todosLinked = updatedRows.length;
+    }
+
+    let todosCreated = 0;
+    for (let idx = 0; idx < dto.newTodos.length; idx += 1) {
+      const nt = dto.newTodos[idx];
+      const title = nt.title.trim();
+      if (!title) continue;
+      const rand = Math.random().toString(36).slice(2, 7);
+      await this.db.insert(radarItem).values({
+        itemKey: `aiscan_${Date.now()}_${idx}_${rand}`,
+        section: 'todo',
+        title,
+        category: (nt.category ?? targetTopic.category ?? '版本迭代').trim() || '版本迭代',
+        subTag: (nt.subTag ?? targetTopic.name.slice(0, 24)).trim() || '常规',
+        priority: nt.priority ?? 'medium',
+        dueDate: (nt.dueDate ?? '待定').trim() || '待定',
+        prepare: (nt.prepare ?? '').trim(),
+        askWho: (nt.askWho ?? '').trim(),
+        isSelfPromise: false,
+        sourceLabel: (nt.sourceLabel ?? 'AI事项扫描').trim() || 'AI事项扫描',
+        sourceUrl: (nt.sourceUrl ?? '').trim(),
+        sourceContext: (nt.sourceContext ?? '').trim(),
+        sourceImages: '[]',
+        topicId: targetTopic.id,
+        done: false,
+        onHold: false,
+        createdDate: todayStr,
+      });
+      todosCreated += 1;
+    }
+
+    const [freshRows, freshLogs, pinStore, topicParents] = await Promise.all([
+      this.db.select().from(radarTopic).where(eq(radarTopic.id, targetTopic.id)).limit(1),
+      this.getTopicLogs(targetTopic.id),
+      this.getPinnedStore(),
+      this.getTopicParentsStore(),
+    ]);
+    const finalTopic = freshRows[0]
+      ? this.toTopicDto(
+          freshRows[0],
+          freshLogs,
+          pinStore.topicIds.includes(targetTopic.id),
+          topicParents[targetTopic.id] ?? null,
+        )
+      : targetTopic;
+
+    this.logger.log(
+      `Applied topic AI scan to ${finalTopic.id} (created=${createdTopic}, logs=${logsAdded}, linked=${todosLinked}, newTodos=${todosCreated})`,
+    );
+    return {
+      topic: finalTopic,
+      createdTopic,
+      logsAdded,
+      todosLinked,
+      todosCreated,
+    };
   }
 }

@@ -1,6 +1,8 @@
 import { logger } from '@lark-apaas/client-toolkit/logger';
 import { axiosForBackend } from '@lark-apaas/client-toolkit/utils/getAxiosForBackend';
 import type {
+  ApplyTopicScanRequest,
+  ApplyTopicScanResponse,
   BoardResponse,
   CategoriesResponse,
   CreateCategoryRequest,
@@ -19,11 +21,13 @@ import type {
   RenameCategoryRequest,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
+  StartTopicScanRequest,
   SyncStatusDto,
   TestLlmConfigRequest,
   TestLlmConfigResponse,
   TopicDto,
   TopicLogDto,
+  TopicScanJobDto,
   UpdateLlmConfigRequest,
   UpdateRadarItemRequest,
   UpdateTopicLogRequest,
@@ -425,6 +429,67 @@ export async function fetchLlmModels(
     return res.data;
   } catch (error) {
     logger.error('拉取模型列表失败', error);
+    throw error;
+  }
+}
+
+export async function fetchTopicScanStatus(): Promise<TopicScanJobDto> {
+  try {
+    const res = await withTransientRetry(() =>
+      axiosForBackend<TopicScanJobDto>({
+        url: '/api/radar/topic-scan/status',
+        method: 'GET',
+      }),
+    );
+    return res.data;
+  } catch (error) {
+    logger.error('查询事项扫描状态失败', error);
+    throw error;
+  }
+}
+
+export async function startTopicScan(payload: StartTopicScanRequest): Promise<TopicScanJobDto> {
+  try {
+    const res = await axiosForBackend<TopicScanJobDto>({
+      url: '/api/radar/topic-scan/start',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('发起事项AI扫描失败', error);
+    throw error;
+  }
+}
+
+export async function scanTopicTodosOnly(
+  payload: StartTopicScanRequest,
+): Promise<TopicScanJobDto> {
+  try {
+    const res = await axiosForBackend<TopicScanJobDto>({
+      url: '/api/radar/topic-scan/todos-only',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('云端仅待办扫描失败', error);
+    throw error;
+  }
+}
+
+export async function applyTopicScan(
+  payload: ApplyTopicScanRequest,
+): Promise<ApplyTopicScanResponse> {
+  try {
+    const res = await axiosForBackend<ApplyTopicScanResponse>({
+      url: '/api/radar/topic-scan/apply',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('应用事项扫描结果失败', error);
     throw error;
   }
 }

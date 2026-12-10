@@ -332,3 +332,130 @@ export interface TestLlmConfigResponse {
   reply: string;
   message: string;
 }
+
+export const TOPIC_SCAN_STATUSES = ['idle', 'pending', 'running', 'done', 'error'] as const;
+export type TopicScanStatus = (typeof TOPIC_SCAN_STATUSES)[number];
+export const isTopicScanStatus = (v: string): v is TopicScanStatus =>
+  (TOPIC_SCAN_STATUSES as readonly string[]).includes(v);
+
+export interface TopicScanProposedLog {
+  id: string;
+  logDate: string;
+  content: string;
+  sourceLabel: string;
+  sourceUrl: string;
+  sourceContext: string;
+}
+
+export interface TopicScanMatchedTodo {
+  todoId: string;
+  title: string;
+  category: string;
+  dueDate: string;
+  currentTopicId: string | null;
+  currentTopicName: string;
+  reason: string;
+}
+
+export interface TopicScanNewTodo {
+  id: string;
+  title: string;
+  category: string;
+  subTag: string;
+  priority: RadarPriority;
+  dueDate: string;
+  prepare: string;
+  askWho: string;
+  sourceLabel: string;
+  sourceUrl: string;
+  sourceContext: string;
+}
+
+export interface TopicScanPreviewDto {
+  cacheKey: string;
+  engine: string;
+  keywords: string[];
+  feishuScannedCount: number;
+  feishuChatCount: number;
+  todosScannedCount: number;
+  suggestedSummary: string;
+  suggestedStatus: 'active' | 'blocked' | 'on_hold' | 'done';
+  suggestedLeadOwner: string;
+  suggestedContacts: TopicContact[];
+  proposedLogs: TopicScanProposedLog[];
+  matchedTodos: TopicScanMatchedTodo[];
+  newTodos: TopicScanNewTodo[];
+  warnings: string[];
+}
+
+export interface StartTopicScanRequest {
+  topicId?: string | null;
+  name: string;
+  category?: string;
+  parentId?: string | null;
+  parentName?: string;
+  scanPrompt?: string;
+  lookbackDays?: number;
+  reuseCacheKey?: string;
+  rerollCount?: number;
+}
+
+export interface TopicScanJobDto {
+  requestId: string;
+  status: TopicScanStatus;
+  mode: 'full' | 'todos_only';
+  topicId: string | null;
+  name: string;
+  category: string;
+  parentId: string | null;
+  parentName: string;
+  scanPrompt: string;
+  lookbackDays: number;
+  reuseCacheKey: string;
+  rerollCount: number;
+  requestedAt: string;
+  startedAt: string;
+  finishedAt: string;
+  message: string;
+  result: TopicScanPreviewDto | null;
+}
+
+export interface ApplyTopicScanRequest {
+  topicId?: string | null;
+  name: string;
+  category?: string;
+  parentId?: string | null;
+  applyMeta: boolean;
+  status?: TopicStatus;
+  summary?: string;
+  leadOwner?: string;
+  contacts?: TopicContact[];
+  logs: Array<{
+    logDate: string;
+    content: string;
+    sourceLabel?: string;
+    sourceUrl?: string;
+    sourceContext?: string;
+  }>;
+  linkTodoIds: string[];
+  newTodos: Array<{
+    title: string;
+    category?: string;
+    subTag?: string;
+    priority?: RadarPriority;
+    dueDate?: string;
+    prepare?: string;
+    askWho?: string;
+    sourceLabel?: string;
+    sourceUrl?: string;
+    sourceContext?: string;
+  }>;
+}
+
+export interface ApplyTopicScanResponse {
+  topic: TopicDto;
+  createdTopic: boolean;
+  logsAdded: number;
+  todosLinked: number;
+  todosCreated: number;
+}

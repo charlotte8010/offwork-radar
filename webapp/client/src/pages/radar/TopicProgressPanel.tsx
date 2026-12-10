@@ -17,6 +17,7 @@ import {
   Pencil,
   Pin,
   Plus,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import type {
   TopicStatus,
 } from '@shared/api.interface';
 import { radarApi } from '@/api';
+import TopicAiScanModal, { type TopicAiScanDraft } from './TopicAiScanModal';
 import TopicContactsEditor, {
   contactRoleBadgeClass,
   mergePendingContact,
@@ -151,10 +153,12 @@ export default function TopicProgressPanel({
   const [newStatus, setNewStatus] = useState<'active' | 'blocked' | 'on_hold'>('active');
   const [newParentId, setNewParentId] = useState<string>('');
   const [newSummary, setNewSummary] = useState<string>('');
+  const [newScanPrompt, setNewScanPrompt] = useState<string>('');
   const [newLeadOwner, setNewLeadOwner] = useState<string>('');
   const [newContacts, setNewContacts] = useState<TopicContact[]>([]);
   const newContactPendingRef = useRef<TopicContact | null>(null);
   const [creatingTopic, setCreatingTopic] = useState<boolean>(false);
+  const [aiScanDraft, setAiScanDraft] = useState<TopicAiScanDraft | null>(null);
 
   // Parent-child folder state
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
@@ -958,6 +962,24 @@ export default function TopicProgressPanel({
                     </select>
                     <button
                       type="button"
+                      onClick={() =>
+                        setAiScanDraft({
+                          topicId: tp.id,
+                          name: tp.name,
+                          category: tp.category || '版本迭代',
+                          parentId: tp.parentId,
+                          parentName: tpParent?.name || '',
+                          scanPrompt: '',
+                          autoStart: false,
+                        })
+                      }
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE]"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      AI 扫描关联
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleStartEditTopic(tp)}
                       className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
                     >
@@ -1152,6 +1174,25 @@ export default function TopicProgressPanel({
                       className="h-7 cursor-pointer rounded bg-[#2563EB] px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
                     >
                       {savingChild ? '保存中...' : '保存子需求'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!childName.trim()}
+                      onClick={() =>
+                        setAiScanDraft({
+                          topicId: null,
+                          name: childName.trim(),
+                          category: tp.category || '版本迭代',
+                          parentId: tp.id,
+                          parentName: tp.name,
+                          scanPrompt: childSummary.trim(),
+                          autoStart: true,
+                        })
+                      }
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      AI 扫描并预览
                     </button>
                     <button
                       type="button"
@@ -1856,14 +1897,43 @@ export default function TopicProgressPanel({
               placeholder="当前阶段摘要（可选，如 资质材料已提交，等待审核生效）"
               className="h-8 flex-1 rounded-md border border-[#E2E8F0] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
             />
-            <button
-              type="button"
-              disabled={creatingTopic || !newName.trim()}
-              onClick={() => void handleCreateTopic()}
-              className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-            >
-              {creatingTopic ? '保存中...' : '保存事项'}
-            </button>
+            <input
+              type="text"
+              value={newScanPrompt}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNewScanPrompt(e.target.value)}
+              placeholder="AI 扫描要求（选填，如 重点抓排期与卡点、排除打包群）"
+              className="h-8 flex-1 rounded-md border border-[#E2E8F0] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!newName.trim()}
+                onClick={() => {
+                  const pTopic = newParentId ? formalTopicById.get(newParentId) : undefined;
+                  setAiScanDraft({
+                    topicId: null,
+                    name: newName.trim(),
+                    category: newCategory || '版本迭代',
+                    parentId: newParentId || null,
+                    parentName: pTopic?.name || '',
+                    scanPrompt: newScanPrompt.trim(),
+                    autoStart: true,
+                  });
+                }}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI 扫描并预览
+              </button>
+              <button
+                type="button"
+                disabled={creatingTopic || !newName.trim()}
+                onClick={() => void handleCreateTopic()}
+                className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+              >
+                {creatingTopic ? '保存中...' : '保存事项'}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -2236,6 +2306,35 @@ export default function TopicProgressPanel({
           })}
         </div>
       )}
+      {aiScanDraft ? (
+        <TopicAiScanModal
+          draft={aiScanDraft}
+          categories={categories}
+          topLevelTopics={topLevelTopics}
+          existingTopic={
+            aiScanDraft.topicId ? formalTopicById.get(aiScanDraft.topicId) ?? null : null
+          }
+          onClose={() => setAiScanDraft(null)}
+          onApplied={async (appliedId: string) => {
+            setNewName('');
+            setNewParentId('');
+            setNewSummary('');
+            setNewScanPrompt('');
+            setNewLeadOwner('');
+            setNewContacts([]);
+            newContactPendingRef.current = null;
+            setShowNewTopic(false);
+            setAddingChildForId('');
+            setChildName('');
+            setChildLeadOwner('');
+            setChildSummary('');
+            await onBoardRefresh();
+            onSelectTopicId(appliedId);
+          }}
+          toLingxiUrl={toLingxiUrl}
+          shouldOpenBlank={shouldOpenBlank}
+        />
+      ) : null}
     </section>
   );
 }

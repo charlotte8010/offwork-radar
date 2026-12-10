@@ -17,6 +17,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  ApplyTopicScanRequest,
   CreateCategoryRequest,
   CreateRadarItemRequest,
   CreateTopicLogRequest,
@@ -30,6 +31,7 @@ import {
   RenameCategoryRequest,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
+  StartTopicScanRequest,
   TOPIC_LOG_SOURCES,
   TOPIC_STATUSES,
   TestLlmConfigRequest,
@@ -574,4 +576,202 @@ export class FetchLlmModelsDto implements FetchLlmModelsRequest {
   @Min(5)
   @Max(180)
   timeoutSec?: number;
+}
+
+export class StartTopicScanDto implements StartTopicScanRequest {
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  topicId?: string | null;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  parentId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  parentName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(600)
+  scanPrompt?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  lookbackDays?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reuseCacheKey?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  rerollCount?: number;
+}
+
+export class ApplyTopicScanLogDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
+  logDate!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  content!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  sourceLabel?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  sourceUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  sourceContext?: string;
+}
+
+export class ApplyTopicScanNewTodoDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  title!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  subTag?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(RADAR_PRIORITIES)
+  priority?: 'high' | 'medium' | 'low';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  dueDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  prepare?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  askWho?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  sourceLabel?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  sourceUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  sourceContext?: string;
+}
+
+export class ApplyTopicScanDto implements ApplyTopicScanRequest {
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  topicId?: string | null;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  parentId?: string | null;
+
+  @Type(() => Boolean)
+  @IsBoolean()
+  applyMeta!: boolean;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(TOPIC_STATUSES)
+  status?: 'active' | 'blocked' | 'on_hold' | 'done' | 'suggested';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  summary?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  leadOwner?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => TopicContactDto)
+  contacts?: TopicContactDto[];
+
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ApplyTopicScanLogDto)
+  logs!: ApplyTopicScanLogDto[];
+
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsUUID('all', { each: true })
+  linkTodoIds!: string[];
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ApplyTopicScanNewTodoDto)
+  newTodos!: ApplyTopicScanNewTodoDto[];
 }
