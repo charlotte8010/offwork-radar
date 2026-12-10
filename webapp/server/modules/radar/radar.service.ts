@@ -56,6 +56,7 @@ const CATEGORIES_META_KEY = 'categories';
 const SYNC_REQUEST_META_KEY = 'sync_request';
 const LLM_CONFIG_META_KEY = 'llm_config';
 const PINNED_META_KEY = 'pinned_ids';
+const TOPIC_PARENTS_META_KEY = 'topic_parents';
 const SYNC_RUNNING_STALE_MS = 4 * 60 * 1000;
 const SYNC_PENDING_STALE_MS = 60 * 1000;
 
@@ -129,7 +130,12 @@ export class RadarService {
     }
   }
 
-  private toTopicDto(row: RadarTopicRow, logs: TopicLogDto[], pinned: boolean = false): TopicDto {
+  private toTopicDto(
+    row: RadarTopicRow,
+    logs: TopicLogDto[],
+    pinned: boolean = false,
+    parentId: string | null = null,
+  ): TopicDto {
     const status: TopicStatus = isTopicStatus(row.status) ? row.status : 'active';
     return {
       id: row.id,
@@ -142,6 +148,7 @@ export class RadarService {
       leadOwner: row.leadOwner ?? '',
       contacts: this.parseTopicContacts(row.contactsJson),
       lastActivityDate: row.lastActivityDate ?? '',
+      parentId: parentId || null,
       pinned: Boolean(pinned),
       createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
       updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
@@ -372,6 +379,129 @@ export class RadarService {
     return pinned;
   }
 
+  private async getTopicParentsStore(): Promise<Record<string, string>> {
+    const rows: RadarMetaRow[] = await this.db
+      .select()
+      .from(radarMeta)
+      .where(eq(radarMeta.metaKey, TOPIC_PARENTS_META_KEY))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return {};
+    try {
+      const parsed: unknown = JSON.parse(row.coreGroupsJson || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {};
+      }
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof k === 'string' && typeof v === 'string') {
+          const ck = k.trim();
+          const cv = v.trim();
+          if (ck && cv && ck !== cv) {
+            clean[ck] = cv;
+          }
+        }
+      }
+      return clean;
+    } catch {
+      return {};
+    }
+  }
+
+  private async saveTopicParentsStore(store: Record<string, string>): Promise<void> {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(store)) {
+      const ck = k.trim();
+      const cv = v.trim();
+      if (ck && cv && ck !== cv) {
+        clean[ck] = cv;
+      }
+    }
+    const serialized = JSON.stringify(clean);
+    await this.db
+      .insert(radarMeta)
+      .values({
+        metaKey: TOPIC_PARENTS_META_KEY,
+        lastRunDisplay: '',
+        windowLabel: '',
+        coreGroupsJson: serialized,
+      })
+      .onConflictDoUpdate({
+        target: radarMeta.metaKey,
+        set: {
+          coreGroupsJson: serialized,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
+  private resolveTopicParentMap(
+    topicRows: RadarTopicRow[],
+    rawParents: Record<string, string>,
+  ): Map<string, string> {
+    const formalRows = topicRows.filter((tr: RadarTopicRow) => tr.status !== 'suggested');
+    const formalIds = new Set<string>(formalRows.map((tr: RadarTopicRow) => tr.id));
+    const resolved = new Map<string, string>();
+    for (const tr of formalRows) {
+      const pid = rawParents[tr.id];
+      if (!pid || pid === tr.id || !formalIds.has(pid)) continue;
+      // Enforce 2-level hierarchy: parent itself cannot be a child of another topic
+      if (rawParents[pid] && formalIds.has(rawParents[pid])) continue;
+      resolved.set(tr.id, pid);
+    }
+    return resolved;
+  }
+
+  private async validateParentIdForTopic(
+    topicId: string | null,
+    rawParentId: string | null,
+    topicParents: Record<string, string>,
+  ): Promise<string | null> {
+    const cleanParentId = typeof rawParentId === 'string' ? rawParentId.trim() : '';
+    if (!cleanParentId) return null;
+
+    if (topicId && cleanParentId === topicId) {
+      throw new BadRequestException('不能将事项设为自己的子需求');
+    }
+
+    const parentRows: RadarTopicRow[] = await this.db
+      .select()
+      .from(radarTopic)
+      .where(eq(radarTopic.id, cleanParentId))
+      .limit(1);
+    if (!parentRows[0] || parentRows[0].status === 'suggested') {
+      throw new BadRequestException('所选父事项不存在或尚未确认');
+    }
+
+    const grandParentId = topicParents[cleanParentId];
+    if (grandParentId && grandParentId !== cleanParentId) {
+      const grandParentRows: RadarTopicRow[] = await this.db
+        .select()
+        .from(radarTopic)
+        .where(eq(radarTopic.id, grandParentId))
+        .limit(1);
+      if (grandParentRows[0] && grandParentRows[0].status !== 'suggested') {
+        throw new BadRequestException('目前仅支持两级目录，不能选择子需求作为父事项');
+      }
+    }
+
+    if (topicId) {
+      const childIds = Object.entries(topicParents)
+        .filter(([cid, pid]) => pid === topicId && cid !== topicId)
+        .map(([cid]) => cid);
+      if (childIds.length > 0) {
+        const existingTopics = await this.db.select({ id: radarTopic.id }).from(radarTopic);
+        const existingIds = new Set(existingTopics.map((r) => r.id));
+        if (childIds.some((cid) => existingIds.has(cid))) {
+          throw new BadRequestException('该事项下已有子需求，请先移出子需求后再归入其他父事项');
+        }
+      }
+    }
+
+    return cleanParentId;
+  }
+
   async getBoard(): Promise<BoardResponse> {
     const metaRows: RadarMetaRow[] = await this.db
       .select()
@@ -448,6 +578,9 @@ export class RadarService {
       .orderBy(desc(radarTopic.lastActivityDate), desc(radarTopic.updatedAt))
       .limit(200);
 
+    const rawTopicParents = await this.getTopicParentsStore();
+    const resolvedTopicParents = this.resolveTopicParentMap(topicRows, rawTopicParents);
+
     const logRows: RadarTopicLogRow[] = await this.db
       .select()
       .from(radarTopicLog)
@@ -463,7 +596,12 @@ export class RadarService {
 
     const topics: TopicDto[] = topicRows
       .map((tr: RadarTopicRow) =>
-        this.toTopicDto(tr, logsByTopic.get(tr.id) ?? [], pinnedTopicIndex.has(tr.id)),
+        this.toTopicDto(
+          tr,
+          logsByTopic.get(tr.id) ?? [],
+          pinnedTopicIndex.has(tr.id),
+          resolvedTopicParents.get(tr.id) ?? null,
+        ),
       )
       .sort((a: TopicDto, b: TopicDto) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -911,6 +1049,12 @@ export class RadarService {
     if (!cleanName) {
       throw new BadRequestException('事项名称不能为空');
     }
+    const topicParents = await this.getTopicParentsStore();
+    const validParentId: string | null =
+      dto.parentId !== undefined
+        ? await this.validateParentIdForTopic(null, dto.parentId, topicParents)
+        : null;
+
     const todayStr: string = this.getTodayCnDate();
     const randSuffix: string = Math.random().toString(36).slice(2, 8);
     const topicKey = `tp_manual_${Date.now()}_${randSuffix}`;
@@ -930,8 +1074,13 @@ export class RadarService {
       })
       .returning();
 
+    if (validParentId) {
+      topicParents[inserted[0].id] = validParentId;
+      await this.saveTopicParentsStore(topicParents);
+    }
+
     this.logger.log(`Created topic ${inserted[0].id}: ${cleanName}`);
-    return this.toTopicDto(inserted[0], []);
+    return this.toTopicDto(inserted[0], [], false, validParentId);
   }
 
   async updateTopic(id: string, dto: UpdateTopicDto): Promise<TopicDto> {
@@ -943,6 +1092,19 @@ export class RadarService {
 
     if (!existing[0]) {
       throw new NotFoundException('事项不存在');
+    }
+
+    const topicParents = await this.getTopicParentsStore();
+    let nextParentId: string | null = topicParents[id] ?? null;
+    if (dto.parentId !== undefined) {
+      const validatedParentId = await this.validateParentIdForTopic(id, dto.parentId, topicParents);
+      if (validatedParentId) {
+        topicParents[id] = validatedParentId;
+      } else {
+        delete topicParents[id];
+      }
+      await this.saveTopicParentsStore(topicParents);
+      nextParentId = validatedParentId;
     }
 
     const updated: RadarTopicRow[] = await this.db
@@ -976,7 +1138,7 @@ export class RadarService {
     }
 
     const logs: TopicLogDto[] = await this.getTopicLogs(id);
-    return this.toTopicDto(updated[0], logs, isPinned);
+    return this.toTopicDto(updated[0], logs, isPinned, nextParentId);
   }
 
   async mergeTopic(sourceId: string, targetTopicId: string): Promise<TopicDto> {
@@ -1029,11 +1191,32 @@ export class RadarService {
     await this.db.delete(radarTopic).where(eq(radarTopic.id, sourceId));
     await this.setPinnedId('topic', sourceId, false);
 
+    const topicParents = await this.getTopicParentsStore();
+    let parentsChanged = false;
+    if (topicParents[sourceId]) {
+      delete topicParents[sourceId];
+      parentsChanged = true;
+    }
+    const targetIsChild = Boolean(topicParents[targetTopicId]);
+    for (const [cid, pid] of Object.entries(topicParents)) {
+      if (pid === sourceId) {
+        if (!targetIsChild && cid !== targetTopicId) {
+          topicParents[cid] = targetTopicId;
+        } else {
+          delete topicParents[cid];
+        }
+        parentsChanged = true;
+      }
+    }
+    if (parentsChanged) {
+      await this.saveTopicParentsStore(topicParents);
+    }
+
     const store = await this.getPinnedStore();
     const targetPinned = store.topicIds.includes(targetTopicId);
     const logs: TopicLogDto[] = await this.getTopicLogs(targetTopicId);
     this.logger.log(`Merged topic ${sourceId} into ${targetTopicId}`);
-    return this.toTopicDto(updatedTarget[0], logs, targetPinned);
+    return this.toTopicDto(updatedTarget[0], logs, targetPinned, topicParents[targetTopicId] ?? null);
   }
 
   async deleteTopic(id: string): Promise<DeleteTopicResponse> {
@@ -1055,6 +1238,22 @@ export class RadarService {
     await this.db.delete(radarTopicLog).where(eq(radarTopicLog.topicId, id));
     await this.db.delete(radarTopic).where(eq(radarTopic.id, id));
     await this.setPinnedId('topic', id, false);
+
+    const topicParents = await this.getTopicParentsStore();
+    let parentsChanged = false;
+    if (topicParents[id]) {
+      delete topicParents[id];
+      parentsChanged = true;
+    }
+    for (const [cid, pid] of Object.entries(topicParents)) {
+      if (pid === id) {
+        delete topicParents[cid];
+        parentsChanged = true;
+      }
+    }
+    if (parentsChanged) {
+      await this.saveTopicParentsStore(topicParents);
+    }
 
     this.logger.log(`Deleted topic ${id}`);
     return { ok: true, id };

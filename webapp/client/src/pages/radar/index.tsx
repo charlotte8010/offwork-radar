@@ -484,11 +484,16 @@ export default function RadarPage() {
     [formalTopics],
   );
   const topicNameById: Map<string, string> = useMemo(() => {
-    const map = new Map<string, string>();
+    const formalById = new Map<string, TopicDto>();
     for (const t of topics) {
       if (t.status !== 'suggested') {
-        map.set(t.id, t.name);
+        formalById.set(t.id, t);
       }
+    }
+    const map = new Map<string, string>();
+    for (const t of formalById.values()) {
+      const parent = t.parentId ? formalById.get(t.parentId) : undefined;
+      map.set(t.id, parent ? `${parent.name} / ${t.name}` : t.name);
     }
     return map;
   }, [topics]);
@@ -1272,6 +1277,7 @@ export default function RadarPage() {
       status: TopicStatus;
       leadOwner: string;
       contacts: TopicContact[];
+      parentId?: string | null;
     },
   ) => {
     await radarApi.updateTopic(id, payload);

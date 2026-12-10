@@ -676,24 +676,48 @@ def _compact_existing_topics_for_prompt(
     if not existing_topics:
         return []
     priority_order = {"blocked": 0, "active": 1, "on_hold": 2, "suggested": 3, "done": 4}
-    sorted_topics = sorted(
-        (t for t in existing_topics if isinstance(t, dict) and t.get("name")),
-        key=lambda t: (
+    valid_topics = [t for t in existing_topics if isinstance(t, dict) and t.get("name")]
+
+    def _topic_sort_key(t: dict[str, Any]) -> tuple[int, str]:
+        return (
             priority_order.get(str(t.get("status", "active")), 2),
             "" if not t.get("last_activity_date") else str(t.get("last_activity_date")),
-        ),
-    )
-    compact: list[dict[str, Any]] = []
-    for t in sorted_topics[:40]:
-        compact.append(
-            {
-                "topic_key": str(t.get("topic_key", "") or ""),
-                "name": strip_emoji(str(t.get("name", "") or ""))[:80],
-                "status": str(t.get("status", "active") or "active"),
-                "category": strip_emoji(str(t.get("category", "") or "")),
-                "summary": strip_emoji(str(t.get("summary", "") or ""))[:140],
-            }
         )
+
+    valid_ids = {str(t.get("id", "") or ""): t for t in valid_topics if t.get("id")}
+    top_level: list[dict[str, Any]] = []
+    children_by_parent: dict[str, list[dict[str, Any]]] = {}
+    for t in valid_topics:
+        pid = str(t.get("parent_id") or "").strip()
+        if pid and pid in valid_ids and pid != str(t.get("id", "") or ""):
+            children_by_parent.setdefault(pid, []).append(t)
+        else:
+            top_level.append(t)
+
+    top_level.sort(key=_topic_sort_key)
+    ordered: list[dict[str, Any]] = []
+    for pt in top_level:
+        ordered.append(pt)
+        pt_id = str(pt.get("id", "") or "")
+        if pt_id and pt_id in children_by_parent:
+            children = sorted(children_by_parent[pt_id], key=_topic_sort_key)
+            ordered.extend(children)
+
+    compact: list[dict[str, Any]] = []
+    for t in ordered[:60]:
+        entry: dict[str, Any] = {
+            "topic_key": str(t.get("topic_key", "") or ""),
+            "name": strip_emoji(str(t.get("name", "") or ""))[:80],
+            "status": str(t.get("status", "active") or "active"),
+            "category": strip_emoji(str(t.get("category", "") or "")),
+            "summary": strip_emoji(str(t.get("summary", "") or ""))[:140],
+        }
+        parent_name = strip_emoji(str(t.get("parent_name") or "")).strip()
+        if parent_name:
+            entry["parent"] = parent_name[:48]
+            path_val = strip_emoji(str(t.get("path") or f"{parent_name} / {entry['name']}")).strip()
+            entry["path"] = path_val[:96]
+        compact.append(entry)
     return compact
 
 
@@ -805,7 +829,7 @@ def _build_llm_prompt(
         "   - 务必保留旁观群聊中的线上 Bug 排查、异常告警、功能故障/闪退分析与渠道审核拒审阻塞问题，以及产品版本上线/全量进度同步和与 existing_topics（当前在跟事项）相关的实质进展。\n"
         "6. standup 数组置顶明天早会要说的内容：优先拆分 manual_standup_note 和 self_memo_messages 中明确带“早会/明天早会”的条目；再补充 2-4 条今日重要进展或明日需协调重点。kind 只能是：个人备忘、需协调、明日重点、今日进展。\n"
         "7. todos 数组仅提取真正需要本人后续跟进的工作事项（严禁把已当场聊完闭环的对话、纯生活闲聊、无实质动作的碎句或仅有 [图片消息] 但上下文无未完待办动作的聊天写入 todos）；category 优先归入 preferred_categories（如 版本迭代、长期规划、渠道与审核、数据复盘、日常协作）；sub_tag 给出精准短标签；due_date 换算成 YYYY-MM-DD 或节点词（无则“待定”）；prepare 写前置动作，ask_who 写需找谁确认什么（无则“暂无需追问”）。\n"
-        "8. 事项进度归集：existing_topics 是用户长期跟进的专项清单。若 todo 明确属于某个专项，填入 topic_key 或 topic_name；topic_updates 数组提取各专项新进展（命中填 topic_key 且 is_new_topic=false；仅当出现明确跨多日持续推进的新大专项时设 is_new_topic=true，禁止把一次性琐事拆成新专项）。\n"
+        "8. 事项进度归集：existing_topics 是用户长期跟进的专项清单。若 todo 明确属于某个专项，填入 topic_key 或 topic_name；topic_updates 数组提取各专项新进展（命中填 topic_key 且 is_new_topic=false；仅当出现明确跨多日持续推进的新大专项时设 is_new_topic=true，禁止把一次性琐事拆成新专项）。若已有事项存在父事项与子需求（带有 parent / path 字段，如「塔塔 V5.7 / 派单优化」），当对话讨论某个具体子需求时，必须优先匹配并填入该具体子需求的 topic_key 和 topic_name，不要笼统归到父版本事项；只有讨论整体发版/公共排期或尚未建立对应子需求时，才归到父事项。\n"
         "9. JSON 格式必须为：\n"
         '{"standup":[{"kind":"个人备忘","text":"...","source_label":"...","source_url":"...","merge_into_key":""}],'
         '"todos":[{"title":"...","category":"...","sub_tag":"...","priority":"high|medium|low","due_date":"...","prepare":"...","ask_who":"...","is_self_promise":false,"source_label":"...","source_url":"...","merge_into_key":"","topic_key":"","topic_name":""}],'
@@ -1943,12 +1967,30 @@ def _match_topic_in_cloud(
     if not topic_name:
         return None
     norm_name = _normalize_for_dedup(topic_name)
+    leaf_raw = topic_name.split("/")[-1].strip() if "/" in topic_name else ""
+    norm_leaf = _normalize_for_dedup(leaf_raw) if leaf_raw else ""
+
     best: dict[str, Any] | None = None
     best_score = 0.0
     for ct in cloud_topics:
         ct_name = str(ct.get("name", "") or "")
-        score = _raw_similarity(norm_name, _normalize_for_dedup(ct_name))
-        if score >= 0.78 and score > best_score:
+        ct_path = str(ct.get("path", "") or "")
+        norm_ct_name = _normalize_for_dedup(ct_name)
+        score = _raw_similarity(norm_name, norm_ct_name)
+        if ct_path and ct_path != ct_name:
+            score = max(score, _raw_similarity(norm_name, _normalize_for_dedup(ct_path)))
+        if norm_leaf:
+            score = max(score, _raw_similarity(norm_leaf, norm_ct_name))
+        if score < 0.78:
+            continue
+
+        is_child = bool(ct.get("parent_id"))
+        best_is_child = bool(best.get("parent_id")) if best is not None else False
+        if (
+            best is None
+            or score > best_score + 0.02
+            or (abs(score - best_score) <= 0.02 and is_child and not best_is_child)
+        ):
             best = ct
             best_score = score
     return best

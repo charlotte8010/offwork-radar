@@ -18,6 +18,7 @@ interface TopicSuggestModalProps {
       status: TopicStatus;
       leadOwner: string;
       contacts: TopicContact[];
+      parentId?: string | null;
     },
   ) => Promise<void>;
   onMergeTopic: (sourceId: string, targetTopicId: string) => Promise<void>;
@@ -31,6 +32,7 @@ interface DraftState {
   status: 'active' | 'blocked' | 'on_hold';
   leadOwner: string;
   contacts: TopicContact[];
+  parentId: string;
   mergeTargetId: string;
 }
 
@@ -64,6 +66,26 @@ export default function TopicSuggestModal({
     return list;
   }, [categories, suggestedTopics]);
 
+  const formalById: Map<string, TopicDto> = useMemo(() => {
+    const map = new Map<string, TopicDto>();
+    for (const ft of formalTopics) {
+      map.set(ft.id, ft);
+    }
+    return map;
+  }, [formalTopics]);
+
+  const topLevelFormalTopics: TopicDto[] = useMemo(
+    () => formalTopics.filter((ft: TopicDto) => !ft.parentId || !formalById.has(ft.parentId)),
+    [formalTopics, formalById],
+  );
+
+  const topicDisplayLabel = (ft: TopicDto): string => {
+    if (ft.parentId && formalById.has(ft.parentId)) {
+      return `${formalById.get(ft.parentId)!.name} / ${ft.name}`;
+    }
+    return ft.name;
+  };
+
   useEffect(() => {
     setDrafts((prev: Record<string, DraftState>) => {
       const next: Record<string, DraftState> = { ...prev };
@@ -82,6 +104,7 @@ export default function TopicSuggestModal({
                   : 'active',
             leadOwner: st.leadOwner || '',
             contacts: st.contacts || [],
+            parentId: '',
             mergeTargetId: defaultMergeId,
           };
         }
@@ -127,6 +150,7 @@ export default function TopicSuggestModal({
         status: draft?.status ?? 'active',
         leadOwner: (draft?.leadOwner ?? st.leadOwner ?? '').trim(),
         contacts: mergedContacts,
+        parentId: draft?.parentId || null,
       });
     } catch {
       setErrorMsg('确认加入事项失败，请重试');
@@ -221,6 +245,7 @@ export default function TopicSuggestModal({
                 status: 'active',
                 leadOwner: st.leadOwner || '',
                 contacts: st.contacts || [],
+                parentId: '',
                 mergeTargetId: formalTopics[0]?.id ?? '',
               };
               const linkedTodosCount: number = todos.filter(
@@ -287,6 +312,23 @@ export default function TopicSuggestModal({
 
                   <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
                     <div className="sm:col-span-4">
+                      <label className="mb-1 block font-medium text-[#475569]">归属父事项（可选）</label>
+                      <select
+                        value={draft.parentId}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          updateDraft(st.id, { parentId: e.target.value })
+                        }
+                        className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                      >
+                        <option value="">作为独立顶级事项</option>
+                        {topLevelFormalTopics.map((pt: TopicDto) => (
+                          <option key={pt.id} value={pt.id}>
+                            子属于：{pt.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
                       <label className="mb-1 block font-medium text-[#475569]">负责人</label>
                       <input
                         type="text"
@@ -299,7 +341,7 @@ export default function TopicSuggestModal({
                         className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
                       />
                     </div>
-                    <div className="sm:col-span-8">
+                    <div className="sm:col-span-5">
                       <label className="mb-1 block font-medium text-[#475569]">阶段摘要</label>
                       <input
                         type="text"
@@ -361,7 +403,7 @@ export default function TopicSuggestModal({
                           >
                             {formalTopics.map((ft: TopicDto) => (
                               <option key={ft.id} value={ft.id}>
-                                {ft.name}
+                                {topicDisplayLabel(ft)}
                               </option>
                             ))}
                           </select>

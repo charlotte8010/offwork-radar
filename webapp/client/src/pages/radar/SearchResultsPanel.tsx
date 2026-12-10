@@ -150,14 +150,24 @@ export default function SearchResultsPanel({
       });
   }, [todoItems, keywords, topicNameById]);
 
+  const topicById: Map<string, TopicDto> = useMemo(() => {
+    const map = new Map<string, TopicDto>();
+    for (const tp of topics) {
+      map.set(tp.id, tp);
+    }
+    return map;
+  }, [topics]);
+
   const matchedTopics: Array<{ topic: TopicDto; matchedLogs: TopicLogDto[] }> = useMemo(() => {
     const res: Array<{ topic: TopicDto; matchedLogs: TopicLogDto[] }> = [];
     for (const tp of topics) {
+      const parentName = tp.parentId ? topicById.get(tp.parentId)?.name ?? '' : '';
       const matchedLogs: TopicLogDto[] = tp.logs.filter((lg: TopicLogDto) =>
         matchesAllKeywords(keywords, [lg.content, lg.logDate, lg.sourceLabel, lg.sourceContext]),
       );
       const metaMatched: boolean = matchesAllKeywords(keywords, [
         tp.name,
+        parentName,
         tp.category,
         tp.summary,
         tp.leadOwner,
@@ -169,6 +179,7 @@ export default function SearchResultsPanel({
         matchedLogs.length > 0 ||
         matchesAllKeywords(keywords, [
           tp.name,
+          parentName,
           tp.summary,
           tp.leadOwner,
           ...tp.logs.map((lg: TopicLogDto) => lg.content),
@@ -185,7 +196,7 @@ export default function SearchResultsPanel({
       (a: { topic: TopicDto }, b: { topic: TopicDto }) =>
         Number(Boolean(b.topic.pinned)) - Number(Boolean(a.topic.pinned)),
     );
-  }, [topics, keywords]);
+  }, [topics, topicById, keywords]);
 
   const totalCount: number = matchedStandup.length + matchedTodos.length + matchedTopics.length;
   const showStandup: boolean =
@@ -555,6 +566,7 @@ export default function SearchResultsPanel({
           <div className="space-y-2.5">
             {matchedTopics.map(({ topic, matchedLogs }) => {
               const badge = topicStatusBadge(topic.status);
+              const parentTopic = topic.parentId ? topicById.get(topic.parentId) : undefined;
               return (
                 <div
                   key={topic.id}
@@ -565,6 +577,11 @@ export default function SearchResultsPanel({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        {parentTopic ? (
+                          <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                            {renderHighlightedText(parentTopic.name, query)} /
+                          </span>
+                        ) : null}
                         <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
                           {renderHighlightedText(topic.name, query)}
                         </span>

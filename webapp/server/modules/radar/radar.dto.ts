@@ -346,6 +346,12 @@ export class CreateTopicDto implements CreateTopicRequest {
   @ValidateNested({ each: true })
   @Type(() => TopicContactDto)
   contacts?: TopicContactDto[];
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  parentId?: string | null;
 }
 
 export class UpdateTopicDto implements UpdateTopicRequest {
@@ -391,6 +397,12 @@ export class UpdateTopicDto implements UpdateTopicRequest {
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
   lastActivityDate?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  parentId?: string | null;
 
   @IsOptional()
   @Type(() => Boolean)

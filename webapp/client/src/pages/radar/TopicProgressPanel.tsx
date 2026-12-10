@@ -6,6 +6,9 @@ import {
   ChevronRight,
   Columns2,
   Copy,
+  CornerDownRight,
+  Folder,
+  FolderOpen,
   GitMerge,
   Image as ImageIcon,
   LayoutList,
@@ -146,11 +149,22 @@ export default function TopicProgressPanel({
   const [newName, setNewName] = useState<string>('');
   const [newCategory, setNewCategory] = useState<string>(categories[0] || '版本迭代');
   const [newStatus, setNewStatus] = useState<'active' | 'blocked' | 'on_hold'>('active');
+  const [newParentId, setNewParentId] = useState<string>('');
   const [newSummary, setNewSummary] = useState<string>('');
   const [newLeadOwner, setNewLeadOwner] = useState<string>('');
   const [newContacts, setNewContacts] = useState<TopicContact[]>([]);
   const newContactPendingRef = useRef<TopicContact | null>(null);
   const [creatingTopic, setCreatingTopic] = useState<boolean>(false);
+
+  // Parent-child folder state
+  const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
+  const [addingChildForId, setAddingChildForId] = useState<string>('');
+  const [childName, setChildName] = useState<string>('');
+  const [childLeadOwner, setChildLeadOwner] = useState<string>('');
+  const [childSummary, setChildSummary] = useState<string>('');
+  const [savingChild, setSavingChild] = useState<boolean>(false);
+  const [adoptCandidateMap, setAdoptCandidateMap] = useState<Record<string, string>>({});
+  const [adoptingParentId, setAdoptingParentId] = useState<string>('');
 
   // Per-topic inline edit state
   const [editingTopicId, setEditingTopicId] = useState<string>('');
@@ -160,6 +174,7 @@ export default function TopicProgressPanel({
   const [editTopicContacts, setEditTopicContacts] = useState<TopicContact[]>([]);
   const editContactPendingRef = useRef<TopicContact | null>(null);
   const [editTopicCategory, setEditTopicCategory] = useState<string>('');
+  const [editTopicParentId, setEditTopicParentId] = useState<string>('');
   const [savingTopicEdit, setSavingTopicEdit] = useState<boolean>(false);
 
   // Merge / Delete confirmation state
@@ -246,20 +261,89 @@ export default function TopicProgressPanel({
     return { ongoing, blocked, onHold, done, all: formalTopics.length };
   }, [formalTopics]);
 
-  const filteredTopics: TopicDto[] = useMemo(() => {
+  const formalTopicById: Map<string, TopicDto> = useMemo(() => {
+    const map = new Map<string, TopicDto>();
+    for (const tp of formalTopics) {
+      map.set(tp.id, tp);
+    }
+    return map;
+  }, [formalTopics]);
+
+  const topLevelTopics: TopicDto[] = useMemo(() => {
     return formalTopics
-      .filter((tp: TopicDto) => {
-        if (filterTab === 'ongoing') return tp.status === 'active' || tp.status === 'blocked';
-        if (filterTab === 'blocked') return tp.status === 'blocked';
-        if (filterTab === 'on_hold') return tp.status === 'on_hold';
-        if (filterTab === 'done') return tp.status === 'done';
-        return true;
-      })
-      .sort(
-        (a: TopicDto, b: TopicDto) =>
-          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
-      );
-  }, [formalTopics, filterTab]);
+      .filter((tp: TopicDto) => !tp.parentId || !formalTopicById.has(tp.parentId))
+      .sort((a: TopicDto, b: TopicDto) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [formalTopics, formalTopicById]);
+
+  const childrenByParentId: Map<string, TopicDto[]> = useMemo(() => {
+    const map = new Map<string, TopicDto[]>();
+    for (const tp of formalTopics) {
+      if (tp.parentId && formalTopicById.has(tp.parentId)) {
+        const list = map.get(tp.parentId) ?? [];
+        list.push(tp);
+        map.set(tp.parentId, list);
+      }
+    }
+    for (const [pid, list] of map.entries()) {
+      list.sort((a: TopicDto, b: TopicDto) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+      map.set(pid, list);
+    }
+    return map;
+  }, [formalTopics, formalTopicById]);
+
+  const topicDisplayLabel = (tp: TopicDto): string => {
+    if (tp.parentId && formalTopicById.has(tp.parentId)) {
+      return `${formalTopicById.get(tp.parentId)!.name} / ${tp.name}`;
+    }
+    return tp.name;
+  };
+
+  const filteredTree: Array<{
+    parent: TopicDto;
+    children: TopicDto[];
+    allChildrenCount: number;
+    parentDirectMatch: boolean;
+  }> = useMemo(() => {
+    const matchesFilter = (tp: TopicDto): boolean => {
+      if (filterTab === 'ongoing') return tp.status === 'active' || tp.status === 'blocked';
+      if (filterTab === 'blocked') return tp.status === 'blocked';
+      if (filterTab === 'on_hold') return tp.status === 'on_hold';
+      if (filterTab === 'done') return tp.status === 'done';
+      return true;
+    };
+
+    const result: Array<{
+      parent: TopicDto;
+      children: TopicDto[];
+      allChildrenCount: number;
+      parentDirectMatch: boolean;
+    }> = [];
+    for (const parent of topLevelTopics) {
+      const allChildren = childrenByParentId.get(parent.id) ?? [];
+      const matchedChildren = allChildren.filter(matchesFilter);
+      const parentDirectMatch = matchesFilter(parent);
+      if (parentDirectMatch || matchedChildren.length > 0) {
+        result.push({
+          parent,
+          children: matchedChildren,
+          allChildrenCount: allChildren.length,
+          parentDirectMatch,
+        });
+      }
+    }
+    return result;
+  }, [topLevelTopics, childrenByParentId, filterTab]);
+
+  const filteredTopics: TopicDto[] = useMemo(() => {
+    const flat: TopicDto[] = [];
+    for (const node of filteredTree) {
+      flat.push(node.parent);
+      for (const ch of node.children) {
+        flat.push(ch);
+      }
+    }
+    return flat;
+  }, [filteredTree]);
 
   const prevSelectedIdRef = useRef<string>('');
 
@@ -268,6 +352,14 @@ export default function TopicProgressPanel({
     const prevSelectedId: string = prevSelectedIdRef.current;
     const selectionChanged: boolean = Boolean(selectedTopicId && selectedTopicId !== prevSelectedId);
     prevSelectedIdRef.current = selectedTopicId;
+
+    const selectedTp = formalTopicById.get(selectedTopicId);
+    if (selectedTp?.parentId && collapsedParents[selectedTp.parentId]) {
+      setCollapsedParents((prev: Record<string, boolean>) => ({
+        ...prev,
+        [selectedTp.parentId!]: false,
+      }));
+    }
 
     const inFiltered: boolean = filteredTopics.some((t: TopicDto) => t.id === selectedTopicId);
     if (inFiltered) return;
@@ -284,7 +376,7 @@ export default function TopicProgressPanel({
       prevSelectedIdRef.current = filteredTopics[0].id;
       onSelectTopicId(filteredTopics[0].id);
     }
-  }, [filteredTopics, formalTopics, selectedTopicId, onSelectTopicId]);
+  }, [filteredTopics, formalTopics, formalTopicById, selectedTopicId, collapsedParents, onSelectTopicId]);
 
   const activeSplitTopic: TopicDto | null = useMemo(() => {
     if (filteredTopics.length === 0) return null;
@@ -308,8 +400,16 @@ export default function TopicProgressPanel({
         summary: newSummary.trim(),
         leadOwner: newLeadOwner.trim(),
         contacts: mergedContacts,
+        parentId: newParentId || null,
       });
+      if (newParentId) {
+        setCollapsedParents((prev: Record<string, boolean>) => ({
+          ...prev,
+          [newParentId]: false,
+        }));
+      }
       setNewName('');
+      setNewParentId('');
       setNewSummary('');
       setNewLeadOwner('');
       setNewContacts([]);
@@ -336,6 +436,7 @@ export default function TopicProgressPanel({
     setEditTopicContacts(tp.contacts || []);
     editContactPendingRef.current = null;
     setEditTopicCategory(tp.category || '版本迭代');
+    setEditTopicParentId(tp.parentId || '');
     setMergingTopicId('');
     setDeletingTopicId('');
   };
@@ -350,13 +451,21 @@ export default function TopicProgressPanel({
         editTopicContacts,
         editContactPendingRef.current,
       );
+      const hasChildren = (childrenByParentId.get(topicId)?.length ?? 0) > 0;
       await radarApi.updateTopic(topicId, {
         name: cleanName,
         summary: editTopicSummary.trim(),
         leadOwner: editTopicLeadOwner.trim(),
         contacts: mergedContacts,
         category: editTopicCategory || '版本迭代',
+        ...(hasChildren ? {} : { parentId: editTopicParentId || null }),
       });
+      if (!hasChildren && editTopicParentId) {
+        setCollapsedParents((prev: Record<string, boolean>) => ({
+          ...prev,
+          [editTopicParentId]: false,
+        }));
+      }
       setEditingTopicId('');
       await onBoardRefresh();
     } catch (err) {
@@ -365,6 +474,61 @@ export default function TopicProgressPanel({
     } finally {
       setSavingTopicEdit(false);
     }
+  };
+
+  const handleCreateChildTopic = async (parent: TopicDto) => {
+    const cleanName: string = childName.trim();
+    if (!cleanName || savingChild) return;
+    setSavingChild(true);
+    setPanelError('');
+    try {
+      await radarApi.createTopic({
+        name: cleanName,
+        category: parent.category || '版本迭代',
+        status: 'active',
+        leadOwner: childLeadOwner.trim(),
+        summary: childSummary.trim(),
+        parentId: parent.id,
+      });
+      setCollapsedParents((prev: Record<string, boolean>) => ({ ...prev, [parent.id]: false }));
+      setChildName('');
+      setChildLeadOwner('');
+      setChildSummary('');
+      setAddingChildForId('');
+      await onBoardRefresh();
+    } catch (err) {
+      logger.error('新建子需求失败', err);
+      setPanelError('新建子需求失败，请重试');
+    } finally {
+      setSavingChild(false);
+    }
+  };
+
+  const handleMoveTopicParent = async (topicId: string, parentId: string | null) => {
+    setPanelError('');
+    if (parentId) {
+      setAdoptingParentId(parentId);
+    }
+    try {
+      await radarApi.updateTopic(topicId, { parentId });
+      if (parentId) {
+        setCollapsedParents((prev: Record<string, boolean>) => ({ ...prev, [parentId]: false }));
+        setAdoptCandidateMap((prev: Record<string, string>) => ({ ...prev, [parentId]: '' }));
+      }
+      await onBoardRefresh();
+    } catch (err) {
+      logger.error('调整父事项归属失败', err);
+      setPanelError('调整子需求目录失败，请确认目标事项下无已有子需求');
+    } finally {
+      setAdoptingParentId('');
+    }
+  };
+
+  const toggleCollapseParent = (parentId: string) => {
+    setCollapsedParents((prev: Record<string, boolean>) => ({
+      ...prev,
+      [parentId]: !prev[parentId],
+    }));
   };
 
   const handleChangeTopicStatus = async (tp: TopicDto, nextStatus: TopicStatus) => {
@@ -470,32 +634,43 @@ export default function TopicProgressPanel({
   };
 
   const handleCopyReport = async () => {
-    const targets: TopicDto[] = filteredTopics;
-    if (targets.length === 0) return;
-    const blocks: string[] = targets.map((tp: TopicDto) => {
+    if (filteredTree.length === 0) return;
+    const formatTopicLines = (tp: TopicDto, indent: string, prefixLabel = ''): string[] => {
       const meta = statusMeta(tp.status);
       const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
-      const lines: string[] = [`[${meta.label}] ${tp.name}`];
-      if (tp.leadOwner) lines.push(`  负责人：${tp.leadOwner}`);
+      const lines: string[] = [`${indent}${prefixLabel}[${meta.label}] ${tp.name}`];
+      const subIndent = `${indent}  `;
+      if (tp.leadOwner) lines.push(`${subIndent}负责人：${tp.leadOwner}`);
       if (tp.contacts.length > 0) {
-        lines.push(`  沟通人：${tp.contacts.map((c: TopicContact) => `${c.role}-${c.name}`).join('、')}`);
+        lines.push(`${subIndent}沟通人：${tp.contacts.map((c: TopicContact) => `${c.role}-${c.name}`).join('、')}`);
       } else if (!tp.leadOwner && tp.owners) {
-        lines.push(`  相关人：${tp.owners}`);
+        lines.push(`${subIndent}相关人：${tp.owners}`);
       }
-      if (tp.summary) lines.push(`  当前阶段：${tp.summary}`);
+      if (tp.summary) lines.push(`${subIndent}当前阶段：${tp.summary}`);
       if (tp.logs.length > 0) {
-        lines.push('  近期进度：');
+        lines.push(`${subIndent}近期进度：`);
         for (const lg of tp.logs.slice(0, 7)) {
-          lines.push(`    - ${lg.logDate}：${lg.content}`);
+          lines.push(`${subIndent}  - ${lg.logDate}：${lg.content}`);
         }
       }
       if (tpTodos.length > 0) {
-        lines.push(`  剩余待办（${tpTodos.length}）：`);
+        lines.push(`${subIndent}剩余待办（${tpTodos.length}）：`);
         for (const td of tpTodos) {
-          lines.push(`    - ${td.title}${td.dueDate && td.dueDate !== '待定' ? `（截止 ${td.dueDate}）` : ''}`);
+          lines.push(`${subIndent}  - ${td.title}${td.dueDate && td.dueDate !== '待定' ? `（截止 ${td.dueDate}）` : ''}`);
         }
-      } else {
-        lines.push('  剩余待办：无');
+      } else if (prefixLabel === '') {
+        lines.push(`${subIndent}剩余待办：无`);
+      }
+      return lines;
+    };
+
+    const blocks: string[] = filteredTree.map((node) => {
+      const lines: string[] = formatTopicLines(node.parent, '');
+      if (node.children.length > 0) {
+        lines.push(`  子需求明细（${node.children.length}）：`);
+        for (const child of node.children) {
+          lines.push(...formatTopicLines(child, '    ', '- '));
+        }
       }
       return lines.join('\n');
     });
@@ -540,6 +715,16 @@ export default function TopicProgressPanel({
     const isDeletingThis: boolean = deletingTopicId === tp.id;
     const isAddingTodo: boolean = addingTodoForTopicId === tp.id;
     const selectedLinkTodoId: string = linkTodoSelectMap[tp.id] ?? '';
+    const tpParent: TopicDto | undefined = tp.parentId ? formalTopicById.get(tp.parentId) : undefined;
+    const tpChildren: TopicDto[] = childrenByParentId.get(tp.id) ?? [];
+    const hasChildren: boolean = tpChildren.length > 0;
+    const adoptableTopics: TopicDto[] = !tpParent
+      ? topLevelTopics.filter(
+          (x: TopicDto) => x.id !== tp.id && (childrenByParentId.get(x.id)?.length ?? 0) === 0,
+        )
+      : [];
+    const selectedAdoptId: string = adoptCandidateMap[tp.id] ?? '';
+    const isAddingChild: boolean = addingChildForId === tp.id;
 
     // Group logs by date descending
     const logsByDate: Array<{ date: string; items: TopicLogDto[] }> = [];
@@ -605,6 +790,33 @@ export default function TopicProgressPanel({
                   </div>
                 </div>
                 <div>
+                  <label className="mb-1 block font-medium text-[#475569]">
+                    所属父事项（按需求分子文件夹）
+                  </label>
+                  {hasChildren ? (
+                    <div className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] text-[#64748B]">
+                      当前事项下已包含 {tpChildren.length} 个子需求文件夹，不支持再嵌套到其他父事项（目前支持两级目录）。
+                    </div>
+                  ) : (
+                    <select
+                      value={editTopicParentId}
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        setEditTopicParentId(e.target.value)
+                      }
+                      className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                    >
+                      <option value="">无（作为独立顶级事项）</option>
+                      {topLevelTopics
+                        .filter((x: TopicDto) => x.id !== tp.id)
+                        .map((pt: TopicDto) => (
+                          <option key={pt.id} value={pt.id}>
+                            放入文件夹：{pt.name}（{pt.category}）
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </div>
+                <div>
                   <label className="mb-1 block font-medium text-[#475569]">沟通人（职责与姓名）</label>
                   <TopicContactsEditor
                     contacts={editTopicContacts}
@@ -645,9 +857,36 @@ export default function TopicProgressPanel({
               </div>
             ) : (
               <div>
+                {tpParent ? (
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] text-[#64748B]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Folder className="h-3.5 w-3.5 text-[#2563EB]" />
+                      <span>所属父事项：</span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTopicId(tpParent.id)}
+                        className="cursor-pointer font-medium text-[#2563EB] hover:underline"
+                      >
+                        {tpParent.name}
+                      </button>
+                      <span>/</span>
+                      <span className="font-medium text-[#1E293B]">{tp.name}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleMoveTopicParent(tp.id, null)}
+                      className="cursor-pointer text-[11px] text-[#64748B] hover:text-[#1E293B] hover:underline"
+                    >
+                      移出文件夹
+                    </button>
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      {!tpParent && hasChildren ? (
+                        <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                      ) : null}
                       <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
                         {tp.name}
                       </h3>
@@ -764,7 +1003,7 @@ export default function TopicProgressPanel({
                     >
                       {otherFormalTopics.map((ot: TopicDto) => (
                         <option key={ot.id} value={ot.id}>
-                          {ot.name}
+                          {topicDisplayLabel(ot)}
                         </option>
                       ))}
                     </select>
@@ -806,6 +1045,193 @@ export default function TopicProgressPanel({
                     </div>
                   </div>
                 ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* Child Requirements Folder Section (only for top-level topics) */}
+        {!tpParent ? (
+          <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <FolderOpen className="h-3.5 w-3.5 text-[#2563EB]" />
+                <h4 className="text-xs font-semibold text-[#1E293B]">
+                  子需求文件夹 ({tpChildren.length})
+                </h4>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {adoptableTopics.length > 0 ? (
+                  <div className="inline-flex items-center gap-1">
+                    <select
+                      value={selectedAdoptId}
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        setAdoptCandidateMap((prev: Record<string, string>) => ({
+                          ...prev,
+                          [tp.id]: e.target.value,
+                        }))
+                      }
+                      className="h-7 max-w-[170px] rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB]"
+                    >
+                      <option value="">移入已有事项...</option>
+                      {adoptableTopics.map((cand: TopicDto) => (
+                        <option key={cand.id} value={cand.id}>
+                          {cand.name}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedAdoptId ? (
+                      <button
+                        type="button"
+                        disabled={adoptingParentId === tp.id}
+                        onClick={() => void handleMoveTopicParent(selectedAdoptId, tp.id)}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-[#EFF6FF] px-2 text-[11px] font-medium text-[#2563EB] hover:bg-[#DBEAFE] disabled:opacity-50"
+                      >
+                        移入
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingChildForId(isAddingChild ? '' : tp.id);
+                    setChildName('');
+                    setChildLeadOwner('');
+                    setChildSummary('');
+                  }}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] font-medium text-[#1E293B] hover:bg-[#F1F5F9]"
+                >
+                  <Plus className="h-3 w-3" />
+                  新建子需求
+                </button>
+              </div>
+            </div>
+
+            {isAddingChild ? (
+              <div className="mb-2.5 space-y-2 rounded-md border border-[#CBD5E1] bg-white p-2.5 text-xs">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={childName}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setChildName(e.target.value)}
+                    onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                      if (e.key === 'Enter') void handleCreateChildTopic(tp);
+                    }}
+                    placeholder="子需求名称（如 派单规则优化 / 会员弹窗改版）"
+                    className="h-7 rounded border border-[#CBD5E1] px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-7"
+                  />
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={childLeadOwner}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setChildLeadOwner(e.target.value)
+                    }
+                    placeholder="负责人（可选）"
+                    className="h-7 rounded border border-[#CBD5E1] px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-5"
+                  />
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={childSummary}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setChildSummary(e.target.value)
+                    }
+                    placeholder="一句话进展或目标（可选）"
+                    className="h-7 flex-1 rounded border border-[#CBD5E1] px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={savingChild || !childName.trim()}
+                      onClick={() => void handleCreateChildTopic(tp)}
+                      className="h-7 cursor-pointer rounded bg-[#2563EB] px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                    >
+                      {savingChild ? '保存中...' : '保存子需求'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingChildForId('')}
+                      className="h-7 cursor-pointer rounded border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {tpChildren.length === 0 ? (
+              <div className="rounded border border-dashed border-[#CBD5E1] bg-white px-3 py-2 text-[11px] text-[#64748B]">
+                暂无子需求文件夹，可将大型版本拆分为多个子需求，分别跟踪负责人、每日进展与待办。
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {tpChildren.map((child: TopicDto) => {
+                  const childMeta = statusMeta(child.status);
+                  const childTodosCount = (activeTodosByTopic.get(child.id) ?? []).length;
+                  const latestChildLog = child.logs[0]?.content || child.summary;
+                  return (
+                    <div
+                      key={child.id}
+                      onClick={() => {
+                        setCollapsedParents((prev: Record<string, boolean>) => ({
+                          ...prev,
+                          [tp.id]: false,
+                        }));
+                        onSelectTopicId(child.id);
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 transition hover:border-[#BFDBFE] hover:bg-[#EFF6FF]/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                          <span className="truncate text-xs font-semibold text-[#1E293B]">
+                            {child.name}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${childMeta.badgeClass}`}
+                          >
+                            {childMeta.label}
+                          </span>
+                          {child.leadOwner ? (
+                            <span className="text-[11px] text-[#64748B]">
+                              负责人：{child.leadOwner}
+                            </span>
+                          ) : null}
+                          <span className="text-[11px] text-[#64748B] tabular-nums">
+                            剩 {childTodosCount} 项待办
+                          </span>
+                        </div>
+                        {latestChildLog ? (
+                          <div className="mt-0.5 truncate pl-5 text-[11px] text-[#64748B]">
+                            {latestChildLog}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-[11px] text-[#94A3B8] tabular-nums">
+                          {formatShortDate(child.lastActivityDate)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                            e.stopPropagation();
+                            void handleMoveTopicParent(child.id, null);
+                          }}
+                          title="将此子需求移出为独立顶级事项"
+                          className="cursor-pointer rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] text-[#64748B] hover:bg-white hover:text-[#1E293B]"
+                        >
+                          移出
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1356,12 +1782,31 @@ export default function TopicProgressPanel({
                 if (e.key === 'Enter') void handleCreateTopic();
               }}
               placeholder="事项名称（如 微信开放平台迁移 / 小程序迁移）"
-              className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-5"
+              className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-4"
             />
+            <select
+              value={newParentId}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                const pid = e.target.value;
+                setNewParentId(pid);
+                const parentTopic = formalTopicById.get(pid);
+                if (parentTopic?.category) {
+                  setNewCategory(parentTopic.category);
+                }
+              }}
+              className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-3"
+            >
+              <option value="">顶级事项（独立目录）</option>
+              {topLevelTopics.map((pt: TopicDto) => (
+                <option key={pt.id} value={pt.id}>
+                  子属于：{pt.name}
+                </option>
+              ))}
+            </select>
             <select
               value={newCategory}
               onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setNewCategory(e.target.value)}
-              className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-3"
+              className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-2"
             >
               {categories.map((c: string) => (
                 <option key={c} value={c}>
@@ -1380,7 +1825,7 @@ export default function TopicProgressPanel({
                       : 'active',
                 )
               }
-              className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-2"
+              className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-1"
             >
               <option value="active">推进中</option>
               <option value="blocked">有卡点</option>
@@ -1432,56 +1877,160 @@ export default function TopicProgressPanel({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left Directory */}
           <div className="space-y-1.5 rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:col-span-4">
-            {filteredTopics.map((tp: TopicDto) => {
+            {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
               const selected: boolean = activeSplitTopic?.id === tp.id;
               const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
+              const childTodosTotal: number = (childrenByParentId.get(tp.id) ?? []).reduce(
+                (acc: number, c: TopicDto) => acc + (activeTodosByTopic.get(c.id)?.length ?? 0),
+                0,
+              );
+              const totalTodosCount: number = tpTodos.length + childTodosTotal;
               const meta = statusMeta(tp.status);
+              const isCollapsed: boolean = Boolean(collapsedParents[tp.id]);
+              const isFolder: boolean = allChildrenCount > 0;
               return (
-                <div
-                  key={tp.id}
-                  onClick={() => onSelectTopicId(tp.id)}
-                  className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
-                    tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                  } ${
-                    selected
-                      ? 'border-[#2563EB] bg-[#EFF6FF]/60'
-                      : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1E293B]">
-                      {tp.name}
-                    </span>
-                    <button
-                      type="button"
-                      title={tp.pinned ? '取消置顶' : '置顶事项'}
-                      onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                        e.stopPropagation();
-                        void onTogglePinTopic(tp);
-                      }}
-                      className={`shrink-0 cursor-pointer p-0.5 transition ${
-                        tp.pinned ? 'text-[#2563EB]' : 'text-[#CBD5E1] hover:text-[#2563EB]'
-                      }`}
-                    >
-                      <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
-                    </button>
-                    <span
-                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
-                    >
-                      {meta.label}
-                    </span>
+                <div key={tp.id}>
+                  <div
+                    onClick={() => onSelectTopicId(tp.id)}
+                    className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
+                      tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                    } ${
+                      selected
+                        ? 'border-[#2563EB] bg-[#EFF6FF]/60'
+                        : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
+                        {isFolder ? (
+                          <button
+                            type="button"
+                            aria-label={isCollapsed ? '展开子需求' : '收起子需求'}
+                            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                              e.stopPropagation();
+                              toggleCollapseParent(tp.id);
+                            }}
+                            className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0]/70 hover:text-[#1E293B]"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        ) : null}
+                        {isFolder ? (
+                          isCollapsed ? (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                          ) : (
+                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                          )
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1E293B]">
+                          {tp.name}
+                        </span>
+                      </div>
+                      {isFolder ? (
+                        <span className="shrink-0 rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
+                          {children.length === allChildrenCount
+                            ? `${allChildrenCount} 项`
+                            : `${children.length}/${allChildrenCount}`}
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        title={tp.pinned ? '取消置顶' : '置顶事项'}
+                        onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                          e.stopPropagation();
+                          void onTogglePinTopic(tp);
+                        }}
+                        className={`shrink-0 cursor-pointer p-0.5 transition ${
+                          tp.pinned ? 'text-[#2563EB]' : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                        }`}
+                      >
+                        <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                      </button>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
+                      >
+                        {meta.label}
+                      </span>
+                    </div>
+                    {tp.summary ? (
+                      <div className="mt-1 truncate text-[11px] text-[#64748B]">{tp.summary}</div>
+                    ) : null}
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#64748B] tabular-nums">
+                      <span>
+                        {tp.leadOwner ? `负责人 ${tp.leadOwner} · ` : ''}
+                        {tp.contacts.length > 0 ? `沟通 ${tp.contacts.length} 人 · ` : ''}
+                        剩 {totalTodosCount} 项待办
+                      </span>
+                      <span>更新 {formatShortDate(tp.lastActivityDate)}</span>
+                    </div>
                   </div>
-                  {tp.summary ? (
-                    <div className="mt-1 truncate text-[11px] text-[#64748B]">{tp.summary}</div>
+
+                  {!isCollapsed && children.length > 0 ? (
+                    <div className="mt-1 ml-3.5 space-y-1 border-l border-[#E2E8F0] pl-2">
+                      {children.map((child: TopicDto) => {
+                        const childSelected: boolean = activeSplitTopic?.id === child.id;
+                        const childMeta = statusMeta(child.status);
+                        const childTodos: RadarItemDto[] = activeTodosByTopic.get(child.id) ?? [];
+                        return (
+                          <div
+                            key={child.id}
+                            onClick={() => onSelectTopicId(child.id)}
+                            className={`w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
+                              child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                            } ${
+                              childSelected
+                                ? 'border-[#2563EB] bg-[#EFF6FF]/60'
+                                : 'border-transparent bg-[#F8FAFC]/60 hover:bg-[#F1F5F9]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex min-w-0 flex-1 items-center gap-1">
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
+                                />
+                                <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#1E293B]">
+                                  {child.name}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                title={child.pinned ? '取消置顶' : '置顶事项'}
+                                onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                  e.stopPropagation();
+                                  void onTogglePinTopic(child);
+                                }}
+                                className={`shrink-0 cursor-pointer p-0.5 transition ${
+                                  child.pinned
+                                    ? 'text-[#2563EB]'
+                                    : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                                }`}
+                              >
+                                <Pin
+                                  className={`h-2.5 w-2.5 ${child.pinned ? 'fill-[#2563EB]' : ''}`}
+                                />
+                              </button>
+                              <span
+                                className={`shrink-0 rounded border px-1 py-0.5 text-[10px] font-medium ${childMeta.badgeClass}`}
+                              >
+                                {childMeta.label}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-between pl-2.5 text-[11px] text-[#64748B] tabular-nums">
+                              <span className="truncate">
+                                {child.leadOwner ? `${child.leadOwner} · ` : ''}
+                                剩 {childTodos.length} 项待办
+                              </span>
+                              <span className="shrink-0">{formatShortDate(child.lastActivityDate)}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   ) : null}
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#64748B] tabular-nums">
-                    <span>
-                      {tp.leadOwner ? `负责人 ${tp.leadOwner} · ` : ''}
-                      {tp.contacts.length > 0 ? `沟通 ${tp.contacts.length} 人 · ` : ''}
-                      剩 {tpTodos.length} 项待办
-                    </span>
-                    <span>更新 {formatShortDate(tp.lastActivityDate)}</span>
-                  </div>
                 </div>
               );
             })}
@@ -1495,146 +2044,193 @@ export default function TopicProgressPanel({
       ) : (
         /* Collapsible Card Flow View */
         <div className="space-y-3">
-          {filteredTopics.map((tp: TopicDto) => {
+          {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
             const expanded: boolean = expandedCardIds.includes(tp.id);
             const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
             const meta = statusMeta(tp.status);
-            return (
-              <div
-                key={tp.id}
-                className={`min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
-                  tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleExpandCard(tp.id)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
-                  >
-                    <span className="mt-0.5 text-[#64748B]">
-                      {expanded ? (
-                        <ChevronDown className="h-4 w-4" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4" />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-[#1E293B]">{tp.name}</span>
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
-                        >
-                          {meta.label}
-                        </span>
-                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                          剩 {tpTodos.length} 项待办
-                        </span>
-                        <span className="text-[11px] text-[#64748B] tabular-nums">
-                          更新 {formatShortDate(tp.lastActivityDate)}
-                        </span>
-                      </div>
-                      {tp.leadOwner || tp.contacts.length > 0 ? (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                          {tp.leadOwner ? (
-                            <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-medium text-[#1E293B]">
-                              负责人：{tp.leadOwner}
+            const isFolder: boolean = allChildrenCount > 0;
+            const isChildrenCollapsed: boolean = Boolean(collapsedParents[tp.id]);
+
+            const renderCardItem = (cardTp: TopicDto, isChildCard = false) => {
+              const cardExpanded: boolean = expandedCardIds.includes(cardTp.id);
+              const cardTodos: RadarItemDto[] = activeTodosByTopic.get(cardTp.id) ?? [];
+              const cardMeta = statusMeta(cardTp.status);
+              return (
+                <div
+                  key={cardTp.id}
+                  className={`min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
+                    cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
+                  } ${isChildCard ? 'bg-[#F8FAFC]/50' : ''}`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpandCard(cardTp.id)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+                    >
+                      <span className="mt-0.5 text-[#64748B]">
+                        {cardExpanded ? (
+                          <ChevronDown className="h-4 w-4" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isChildCard ? (
+                            <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                          ) : isFolder ? (
+                            <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                          ) : null}
+                          <span className="text-sm font-semibold text-[#1E293B]">
+                            {cardTp.name}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
+                          >
+                            {cardMeta.label}
+                          </span>
+                          {!isChildCard && isFolder ? (
+                            <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
+                              {children.length} 个子需求
                             </span>
                           ) : null}
-                          {tp.contacts.map((c: TopicContact, idx: number) => (
-                            <span
-                              key={`${c.role}-${c.name}-${idx}`}
-                              className={`rounded border px-1.5 py-0.5 font-medium ${contactRoleBadgeClass(c.role)}`}
-                            >
-                              {c.role} · {c.name}
-                            </span>
-                          ))}
+                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                            剩 {cardTodos.length} 项待办
+                          </span>
+                          <span className="text-[11px] text-[#64748B] tabular-nums">
+                            更新 {formatShortDate(cardTp.lastActivityDate)}
+                          </span>
                         </div>
-                      ) : null}
-                      {tp.summary ? (
-                        <p className="mt-1 text-xs text-[#475569]">{tp.summary}</p>
-                      ) : null}
-                    </div>
-                  </button>
+                        {cardTp.leadOwner || cardTp.contacts.length > 0 ? (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {cardTp.leadOwner ? (
+                              <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-medium text-[#1E293B]">
+                                负责人：{cardTp.leadOwner}
+                              </span>
+                            ) : null}
+                            {cardTp.contacts.map((c: TopicContact, idx: number) => (
+                              <span
+                                key={`${c.role}-${c.name}-${idx}`}
+                                className={`rounded border px-1.5 py-0.5 font-medium ${contactRoleBadgeClass(c.role)}`}
+                              >
+                                {c.role} · {c.name}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {cardTp.summary ? (
+                          <p className="mt-1 text-xs text-[#475569]">{cardTp.summary}</p>
+                        ) : null}
+                      </div>
+                    </button>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      title={tp.pinned ? '取消置顶' : '置顶事项'}
-                      onClick={() => void onTogglePinTopic(tp)}
-                      className={`inline-flex h-7 cursor-pointer items-center justify-center rounded-md border px-2 transition ${
-                        tp.pinned
-                          ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]'
-                          : 'border-[#E2E8F0] bg-white text-[#94A3B8] hover:text-[#2563EB]'
-                      }`}
-                    >
-                      <Pin className={`h-3.5 w-3.5 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
-                    </button>
-                    <select
-                      aria-label="修改事项状态"
-                      value={tp.status}
-                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                        void handleChangeTopicStatus(tp, e.target.value as TopicStatus)
-                      }
-                      className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B]"
-                    >
-                      <option value="active">推进中</option>
-                      <option value="blocked">有卡点</option>
-                      <option value="on_hold">已挂起</option>
-                      <option value="done">已完结</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => toggleExpandCard(tp.id)}
-                      className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#475569] hover:bg-[#F1F5F9]"
-                    >
-                      {expanded ? '收起' : '展开详情'}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {!isChildCard && children.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleCollapseParent(cardTp.id)}
+                          className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B] hover:bg-[#F1F5F9]"
+                        >
+                          {isChildrenCollapsed ? `展开子需求 (${children.length})` : '收起子需求'}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        title={cardTp.pinned ? '取消置顶' : '置顶事项'}
+                        onClick={() => void onTogglePinTopic(cardTp)}
+                        className={`inline-flex h-7 cursor-pointer items-center justify-center rounded-md border px-2 transition ${
+                          cardTp.pinned
+                            ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB]'
+                            : 'border-[#E2E8F0] bg-white text-[#94A3B8] hover:text-[#2563EB]'
+                        }`}
+                      >
+                        <Pin className={`h-3.5 w-3.5 ${cardTp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                      </button>
+                      <select
+                        aria-label="修改事项状态"
+                        value={cardTp.status}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          void handleChangeTopicStatus(cardTp, e.target.value as TopicStatus)
+                        }
+                        className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B]"
+                      >
+                        <option value="active">推进中</option>
+                        <option value="blocked">有卡点</option>
+                        <option value="on_hold">已挂起</option>
+                        <option value="done">已完结</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandCard(cardTp.id)}
+                        className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#475569] hover:bg-[#F1F5F9]"
+                      >
+                        {cardExpanded ? '收起' : '展开详情'}
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Collapsed Summary Preview */}
+                  {!cardExpanded ? (
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#F1F5F9] pt-2.5 text-xs md:grid-cols-2">
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-[#64748B]">最近进度</div>
+                        {cardTp.logs.length > 0 ? (
+                          cardTp.logs.slice(0, 2).map((lg: TopicLogDto) => (
+                            <div key={lg.id} className="truncate text-[#334155]">
+                              <span className="mr-1.5 text-[11px] text-[#64748B] tabular-nums">
+                                {formatShortDate(lg.logDate)}
+                              </span>
+                              {lg.content}
+                            </div>
+                          ))
+                        ) : (
+                          <div className="text-[11px] text-[#94A3B8]">暂无进度记录</div>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-[#64748B]">剩余待办</div>
+                        {cardTodos.length > 0 ? (
+                          cardTodos.slice(0, 2).map((td: RadarItemDto) => (
+                            <div
+                              key={td.id}
+                              className="flex items-center gap-1.5 truncate text-[#334155]"
+                            >
+                              <button
+                                type="button"
+                                aria-label={`完成 ${td.title}`}
+                                onClick={() => void onToggleTodo(td)}
+                                className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border border-[#CBD5E1] hover:border-[#2563EB]"
+                              />
+                              <span className="truncate">{td.title}</span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="text-[11px] text-[#94A3B8]">当前已清零</div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-3 border-t border-[#E2E8F0] pt-4">
+                      {renderTopicDetail(cardTp)}
+                    </div>
+                  )}
                 </div>
+              );
+            };
 
-                {/* Collapsed Summary Preview */}
-                {!expanded ? (
-                  <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#F1F5F9] pt-2.5 text-xs md:grid-cols-2">
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-[#64748B]">最近进度</div>
-                      {tp.logs.length > 0 ? (
-                        tp.logs.slice(0, 2).map((lg: TopicLogDto) => (
-                          <div key={lg.id} className="truncate text-[#334155]">
-                            <span className="mr-1.5 text-[11px] text-[#64748B] tabular-nums">
-                              {formatShortDate(lg.logDate)}
-                            </span>
-                            {lg.content}
-                          </div>
-                        ))
-                      ) : (
-                        <div className="text-[11px] text-[#94A3B8]">暂无进度记录</div>
-                      )}
-                    </div>
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-[#64748B]">剩余待办</div>
-                      {tpTodos.length > 0 ? (
-                        tpTodos.slice(0, 2).map((td: RadarItemDto) => (
-                          <div key={td.id} className="flex items-center gap-1.5 truncate text-[#334155]">
-                            <button
-                              type="button"
-                              aria-label={`完成 ${td.title}`}
-                              onClick={() => void onToggleTodo(td)}
-                              className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border border-[#CBD5E1] hover:border-[#2563EB]"
-                            />
-                            <span className="truncate">{td.title}</span>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="text-[11px] text-[#94A3B8]">当前已清零</div>
-                      )}
-                    </div>
+            void expanded;
+            void tpTodos;
+            void meta;
+
+            return (
+              <div key={tp.id} className="space-y-2">
+                {renderCardItem(tp, false)}
+                {!isChildrenCollapsed && children.length > 0 ? (
+                  <div className="ml-5 space-y-2 border-l-2 border-[#E2E8F0] pl-3">
+                    {children.map((ch: TopicDto) => renderCardItem(ch, true))}
                   </div>
-                ) : (
-                  <div className="mt-3 border-t border-[#E2E8F0] pt-4">
-                    {renderTopicDetail(tp)}
-                  </div>
-                )}
+                ) : null}
               </div>
             );
           })}

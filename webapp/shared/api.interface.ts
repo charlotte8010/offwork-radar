@@ -99,6 +99,7 @@ export interface TopicDto {
   leadOwner: string;
   contacts: TopicContact[];
   lastActivityDate: string;
+  parentId: string | null;
   pinned: boolean;
   createdAt: string;
   updatedAt: string;
@@ -213,6 +214,7 @@ export interface CreateTopicRequest {
   owners?: string;
   leadOwner?: string;
   contacts?: TopicContact[];
+  parentId?: string | null;
 }
 
 export interface UpdateTopicRequest {
@@ -224,6 +226,7 @@ export interface UpdateTopicRequest {
   leadOwner?: string;
   contacts?: TopicContact[];
   lastActivityDate?: string;
+  parentId?: string | null;
   pinned?: boolean;
 }
 

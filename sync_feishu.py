@@ -298,6 +298,27 @@ def fetch_cloud_topics(cfg: dict[str, Any], warnings: list[str]) -> dict[str, An
     if not res_l.get("ok"):
         warnings.append(f"拉取云端事项进度失败: {res_l.get('error', {}).get('message', '')}")
 
+    sql_parents = "SELECT core_groups_json FROM radar_meta WHERE meta_key = 'topic_parents' LIMIT 1;"
+    res_p = run_lark(
+        ["apps", "+db-execute", "--app-id", app_id, "--environment", "online", "--sql", sql_parents, "--yes"],
+        cwd=BASE_DIR,
+        timeout=30,
+    )
+    parent_map: dict[str, str] = {}
+    if res_p.get("ok") and isinstance(res_p.get("data"), list) and res_p["data"]:
+        row_p = res_p["data"][0]
+        raw_p = row_p.get("core_groups_json") if isinstance(row_p, dict) else None
+        try:
+            parsed_p = json.loads(raw_p) if isinstance(raw_p, str) else raw_p
+        except Exception:
+            parsed_p = None
+        if isinstance(parsed_p, dict):
+            for k, v in parsed_p.items():
+                ck = str(k or "").strip()
+                cv = str(v or "").strip()
+                if ck and cv and ck != cv:
+                    parent_map[ck] = cv
+
     topics: list[dict[str, Any]] = []
     for row in res_t.get("data") or []:
         if not isinstance(row, dict):
@@ -320,6 +341,23 @@ def fetch_cloud_topics(cfg: dict[str, Any], warnings: list[str]) -> dict[str, An
                 "last_activity_date": str(row.get("last_activity_date", "") or ""),
             }
         )
+
+    formal_by_id: dict[str, dict[str, Any]] = {
+        str(tp["id"]): tp for tp in topics if tp.get("id") and tp.get("status") != "suggested"
+    }
+    for tp in topics:
+        tid = str(tp.get("id", "") or "")
+        pid = parent_map.get(tid, "")
+        parent_tp = formal_by_id.get(pid) if pid and pid != tid else None
+        grand_pid = parent_map.get(pid, "") if parent_tp else ""
+        if parent_tp is not None and not (grand_pid and grand_pid in formal_by_id):
+            tp["parent_id"] = pid
+            tp["parent_name"] = parent_tp["name"]
+            tp["path"] = f"{parent_tp['name']} / {tp['name']}"
+        else:
+            tp["parent_id"] = None
+            tp["parent_name"] = ""
+            tp["path"] = tp["name"]
 
     recent_logs: list[dict[str, Any]] = []
     for row in (res_l.get("data") if res_l.get("ok") else None) or []:

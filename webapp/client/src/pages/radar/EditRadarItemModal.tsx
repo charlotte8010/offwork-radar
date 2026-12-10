@@ -396,12 +396,47 @@ export default function EditRadarItemModal({
                     className="h-8 w-full rounded-md border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
                   >
                     <option value="">不关联事项</option>
-                    {availableTopics.map((tp: TopicDto) => (
-                      <option key={tp.id} value={tp.id}>
-                        {tp.name}
-                        {tp.status === 'done' ? '（已完结）' : tp.status === 'blocked' ? '（有卡点）' : ''}
-                      </option>
-                    ))}
+                    {(() => {
+                      const byId = new Map<string, TopicDto>(
+                        availableTopics.map((tp: TopicDto) => [tp.id, tp]),
+                      );
+                      const topList = availableTopics.filter(
+                        (tp: TopicDto) => !tp.parentId || !byId.has(tp.parentId),
+                      );
+                      const childrenMap = new Map<string, TopicDto[]>();
+                      for (const tp of availableTopics) {
+                        if (tp.parentId && byId.has(tp.parentId)) {
+                          const list = childrenMap.get(tp.parentId) ?? [];
+                          list.push(tp);
+                          childrenMap.set(tp.parentId, list);
+                        }
+                      }
+                      const statusSuffix = (tp: TopicDto): string =>
+                        tp.status === 'done'
+                          ? '（已完结）'
+                          : tp.status === 'blocked'
+                            ? '（有卡点）'
+                            : tp.status === 'on_hold'
+                              ? '（已挂起）'
+                              : '';
+                      const options: React.ReactNode[] = [];
+                      for (const p of topList) {
+                        options.push(
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                            {statusSuffix(p)}
+                          </option>,
+                        );
+                        for (const c of childrenMap.get(p.id) ?? []) {
+                          options.push(
+                            <option key={c.id} value={c.id}>
+                              {`  └ ${c.name}（${p.name}）${statusSuffix(c)}`}
+                            </option>,
+                          );
+                        }
+                      }
+                      return options;
+                    })()}
                   </select>
                 </div>
               ) : null}
