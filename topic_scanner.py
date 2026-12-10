@@ -291,35 +291,49 @@ def collect_topic_feishu_evidence(
 
         for kw, fut in f_msg_searches:
             res = fut.result()
-            if res.get("ok"):
-                for m in res.get("data", {}).get("messages", []):
-                    if isinstance(m, dict):
-                        raw_search_msgs.append(m)
+            if isinstance(res, dict) and res.get("ok"):
+                data_obj = res.get("data") if isinstance(res.get("data"), dict) else {}
+                msgs = data_obj.get("messages")
+                if isinstance(msgs, list):
+                    for m in msgs:
+                        if isinstance(m, dict):
+                            raw_search_msgs.append(m)
             else:
-                err_msg = str(res.get("error", {}).get("message", "") or "搜索失败")
+                err_obj = res.get("error") if isinstance(res, dict) and isinstance(res.get("error"), dict) else {}
+                err_msg = str(err_obj.get("message", "") or "搜索失败")
                 warnings.append(f"搜索飞书消息「{kw}」未成功: {err_msg[:80]}")
 
         for _kw, fut in f_chat_searches:
             res = fut.result()
-            if res.get("ok"):
-                for ch in res.get("data", {}).get("chats", []):
-                    cid = str(ch.get("chat_id", "") or "")
-                    cname = strip_emoji(str(ch.get("name", "") or ""))
-                    if cid and cid not in candidate_chats:
-                        candidate_chats[cid] = {"chat_id": cid, "name": cname or cid}
+            if isinstance(res, dict) and res.get("ok"):
+                data_obj = res.get("data") if isinstance(res.get("data"), dict) else {}
+                chats = data_obj.get("chats")
+                if isinstance(chats, list):
+                    for ch in chats:
+                        if not isinstance(ch, dict):
+                            continue
+                        cid = str(ch.get("chat_id", "") or "")
+                        cname = strip_emoji(str(ch.get("name", "") or ""))
+                        if cid and cid not in candidate_chats:
+                            candidate_chats[cid] = {"chat_id": cid, "name": cname or cid}
 
         if f_doc is not None:
             dres = f_doc.result()
-            if dres.get("ok"):
-                for item in dres.get("data", {}).get("results", []):
-                    meta = item.get("result_meta", {}) or {}
-                    url = str(meta.get("url", "") or "").strip()
-                    if not url:
-                        continue
-                    title = re.sub(r"<[^>]+>", "", str(item.get("title_highlighted") or "")).strip()
-                    docs.append({"title": strip_emoji(title or url), "url": url})
-                    if len(docs) >= 6:
-                        break
+            if isinstance(dres, dict) and dres.get("ok"):
+                data_obj = dres.get("data") if isinstance(dres.get("data"), dict) else {}
+                results = data_obj.get("results")
+                if isinstance(results, list):
+                    for item in results:
+                        if not isinstance(item, dict):
+                            continue
+                        meta = item.get("result_meta") if isinstance(item.get("result_meta"), dict) else {}
+                        url = str(meta.get("url", "") or "").strip()
+                        if not url:
+                            continue
+                        title = re.sub(r"<[^>]+>", "", str(item.get("title_highlighted") or "")).strip()
+                        docs.append({"title": strip_emoji(title or url), "url": url})
+                        if len(docs) >= 6:
+                            break
 
     # Fetch recent messages from top 3 matched group chats
     selected_chats = list(candidate_chats.values())[:3]

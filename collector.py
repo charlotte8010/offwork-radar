@@ -376,11 +376,13 @@ def _fetch_chat_window(
             "--no-reactions",
         ]
     )
-    if not res.get("ok"):
-        return [], f"拉取会话 [{_strip_emoji(chat_name)}] 失败: {res.get('error', {}).get('message', '')}"
+    if not isinstance(res, dict) or not res.get("ok"):
+        err_obj = res.get("error") if isinstance(res, dict) and isinstance(res.get("error"), dict) else {}
+        return [], f"拉取会话 [{_strip_emoji(chat_name)}] 失败: {err_obj.get('message', '')}"
     out: list[dict[str, Any]] = []
-    for m in res.get("data", {}).get("messages", []):
-        if m.get("deleted"):
+    data_obj = res.get("data") if isinstance(res.get("data"), dict) else {}
+    for m in data_obj.get("messages") or []:
+        if not isinstance(m, dict) or m.get("deleted"):
             continue
         out.append(_normalize_msg(m, chat_id, chat_name, channel_type, self_open_id))
     return out, None
