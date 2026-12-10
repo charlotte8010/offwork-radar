@@ -2189,22 +2189,127 @@ export class RadarService {
     return job;
   }
 
-  private extractSimpleKeywords(textParts: string[]): string[] {
-    const joined = textParts.join(' ');
-    const tokens = new Set<string>();
-    const quoted = joined.match(/["'「」『』（）()]+|[^\s/|,，。:：;；]+/g) ?? [];
-    for (const raw of quoted) {
+  private extractTopicMatchTerms(
+    name: string,
+    parentName: string,
+    scanPrompt: string,
+  ): { primary: string[]; context: string[] } {
+    const genericPrefixes = [
+      '塔塔',
+      '心予',
+      '爱星座',
+      '咨询师',
+      '老师',
+      '用户',
+      '客户',
+      '管理后台',
+      '后台',
+      '客户端',
+      '前端',
+      '后端',
+      '小程序',
+      'APP',
+      'App',
+      'app',
+      '系统',
+      '平台',
+      '产品',
+    ];
+    const genericStop = new Set([
+      '塔塔',
+      '心予',
+      '爱星座',
+      '咨询师',
+      '老师',
+      '用户',
+      '客户',
+      '后台',
+      '管理后台',
+      '前端',
+      '后端',
+      '客户端',
+      '小程序',
+      'app',
+      '系统',
+      '平台',
+      '产品',
+      '版本',
+      '需求',
+      '事项',
+      '优化',
+      '调整',
+      '修改',
+      '新增',
+      '支持',
+      '功能',
+      '相关',
+      '以及',
+      '或者',
+      '进展',
+    ]);
+    const versionOnlyRe = /^v?\d+(?:\.\d+)+$/i;
+
+    const primarySet = new Set<string>();
+    const contextSet = new Set<string>();
+
+    const addPrimary = (raw: string) => {
       const clean = raw.replace(/^["'「『（(]+|["'」』）)]+$/g, '').trim();
-      if (clean.length >= 2 && !['以及', '或者', '相关', '需求', '事项', '版本', '进展'].includes(clean)) {
-        tokens.add(clean);
+      if (clean.length < 2) return;
+      if (genericStop.has(clean.toLowerCase())) return;
+      if (versionOnlyRe.test(clean)) return;
+      primarySet.add(clean);
+      for (const pfx of genericPrefixes) {
+        if (clean.startsWith(pfx) && clean.length > pfx.length) {
+          const suffix = clean.slice(pfx.length).replace(/^[\s\-_/|]+/, '');
+          if (suffix.length >= 2 && !genericStop.has(suffix.toLowerCase())) {
+            primarySet.add(suffix);
+          }
+        }
+      }
+    };
+
+    const addContext = (raw: string) => {
+      const clean = raw.replace(/^["'「『（(]+|["'」』）)]+$/g, '').trim();
+      if (clean.length >= 2) {
+        contextSet.add(clean);
+      }
+    };
+
+    addPrimary(name);
+    for (const part of name.split(/[\s/|｜、,，:：;；()（）[\]【】]+/)) {
+      addPrimary(part);
+    }
+
+    const quoted = scanPrompt.match(/["'「『]([^"'」』]{2,30})["'」』]/g) ?? [];
+    for (const q of quoted) {
+      addPrimary(q);
+    }
+    for (const part of scanPrompt.split(/[\s/|｜、,，。:：;；()（）[\]【】]+/)) {
+      const p = part.trim();
+      if (p.length < 2 || p.length > 24) continue;
+      if (p.startsWith('排除') || p.startsWith('不要') || p.startsWith('忽略') || p.startsWith('除了')) {
+        continue;
+      }
+      addPrimary(p);
+    }
+
+    if (parentName) {
+      for (const part of parentName.split(/[\s/|｜、,，:：;；()（）[\]【】]+/)) {
+        addContext(part);
+      }
+      const versions = parentName.match(/[vV]\d+(?:\.\d+)+/g) ?? [];
+      for (const v of versions) {
+        addContext(v);
       }
     }
-    // Also extract version tags like V5.7
-    const versions = joined.match(/[vV]\d+(?:\.\d+)?/g) ?? [];
-    for (const v of versions) {
-      tokens.add(v);
+
+    if (primarySet.size === 0 && name.trim()) {
+      primarySet.add(name.trim());
     }
-    return Array.from(tokens).slice(0, 10);
+    return {
+      primary: Array.from(primarySet).slice(0, 10),
+      context: Array.from(contextSet).slice(0, 6),
+    };
   }
 
   async scanTopicTodosOnly(dto: StartTopicScanDto): Promise<TopicScanJobDto> {
@@ -2238,7 +2343,11 @@ export class RadarService {
       topicName: r.topicId ? topicNameMap.get(r.topicId) ?? '' : '',
     }));
 
-    const keywords = this.extractSimpleKeywords([cleanName, dto.parentName ?? '', cleanPrompt]);
+    const { primary: keywords, context: contextTerms } = this.extractTopicMatchTerms(
+      cleanName,
+      dto.parentName ?? '',
+      cleanPrompt,
+    );
     const warnings: string[] = [
       '本次使用云端仅待办模式（未扫描飞书聊天）；若需一并抓取飞书进展，请确认电脑端监听运行中后点击「重新扫描飞书」。',
     ];
@@ -2271,7 +2380,8 @@ export class RadarService {
         })),
       };
       const llmPrompt =
-        '你是工作看板整理助手。请根据目标事项标题和用户的扫描要求，从已有待办列表 todos 中挑出与该事项最相关的待办，禁止使用任何 Emoji。\n' +
+        '你是工作看板整理助手。请根据目标事项标题和用户的扫描要求，从已有待办列表 todos 中挑出直接与该事项相关的待办，禁止使用任何 Emoji。\n' +
+        '重要规则：严禁「同版本连坐」！若存在 parent_name（表示 topic_name 只是该版本下的单个子需求），只挑直接服务于 topic_name 本身的待办，绝不要因为同属 parent_name 版本就把其他平级需求的待办拉进来，宁缺毋滥。\n' +
         '仅输出合法 JSON：{"suggested_summary":"一句话概括待办现状","suggested_status":"active|blocked|on_hold|done","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
         (rerollCount > 0
           ? `这是第 ${rerollCount} 次重新提炼（重 Roll），请换更贴合用户要求的角度筛选。\n`
@@ -2359,20 +2469,29 @@ export class RadarService {
     }
 
     if (engine === 'cloud-rule') {
+      const scored: Array<{ score: number; item: TopicScanMatchedTodo }> = [];
       for (const td of todoDtos) {
-        const hay = `${td.title} ${td.subTag} ${td.prepare} ${td.askWho} ${td.category}`.toLowerCase();
+        const hay = `${td.title} ${td.subTag} ${td.prepare} ${td.askWho}`.toLowerCase();
         const hits = keywords.filter((kw) => hay.includes(kw.toLowerCase()));
-        if (hits.length > 0) {
-          matchedTodos.push({
+        if (hits.length === 0) continue;
+        const ctxHits = contextTerms.filter((ct) => hay.includes(ct.toLowerCase())).length;
+        const score = hits.length * 10 + ctxHits * 2;
+        scored.push({
+          score,
+          item: {
             todoId: td.id,
             title: td.title,
             category: td.category,
             dueDate: td.dueDate,
             currentTopicId: td.topicId,
             currentTopicName: td.topicName,
-            reason: `命中关键词：${hits.slice(0, 3).join('、')}`,
-          });
-        }
+            reason: `命中核心词：${hits.slice(0, 3).join('、')}`,
+          },
+        });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      for (const entry of scored) {
+        matchedTodos.push(entry.item);
       }
       if (matchedTodos.length > 0 && !suggestedSummary) {
         suggestedSummary = `已从当前看板识别出 ${matchedTodos.length} 项关联待办待跟进。`;

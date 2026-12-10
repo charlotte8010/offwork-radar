@@ -161,7 +161,10 @@ export default function TopicAiScanModal({
     setMatchedTodos(
       preview.matchedTodos.map((mt: TopicScanMatchedTodo) => ({
         ...mt,
-        selected: !mt.currentTopicId || mt.currentTopicId === draft.topicId,
+        selected:
+          !mt.currentTopicId ||
+          mt.currentTopicId === draft.topicId ||
+          (Boolean(parentId) && mt.currentTopicId === parentId),
       })),
     );
     setNewTodos(
@@ -854,8 +857,11 @@ export default function TopicAiScanModal({
                 ) : (
                   <div className="space-y-1.5">
                     {matchedTodos.map((mt: EditableMatchedTodo) => {
+                      const inParentTopic = Boolean(parentId) && mt.currentTopicId === parentId;
                       const inOtherTopic =
-                        Boolean(mt.currentTopicId) && mt.currentTopicId !== draft.topicId;
+                        Boolean(mt.currentTopicId) &&
+                        mt.currentTopicId !== draft.topicId &&
+                        !inParentTopic;
                       return (
                         <label
                           key={mt.todoId}
@@ -888,6 +894,11 @@ export default function TopicAiScanModal({
                               {mt.dueDate && mt.dueDate !== '待定' ? (
                                 <span className="text-[10px] text-[#64748B] tabular-nums">
                                   截止 {mt.dueDate}
+                                </span>
+                              ) : null}
+                              {inParentTopic ? (
+                                <span className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] text-[#2563EB]">
+                                  原属父事项：{mt.currentTopicName || parentTopicName}（勾选后细化移入）
                                 </span>
                               ) : null}
                               {inOtherTopic ? (
