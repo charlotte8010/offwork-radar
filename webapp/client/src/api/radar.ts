@@ -30,12 +30,75 @@ import type {
   UpdateTopicRequest,
 } from '@shared/api.interface';
 
+function isTransientGatewayError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const errObj = error as {
+    code?: unknown;
+    message?: unknown;
+    response?: { status?: unknown; data?: unknown };
+  };
+  const status = typeof errObj.response?.status === 'number' ? errObj.response.status : 0;
+  if (status >= 400 && status < 500 && status !== 429) {
+    return false;
+  }
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const code = typeof errObj.code === 'string' ? errObj.code.toUpperCase() : '';
+  if (code === 'ECONNABORTED' || code === 'ERR_NETWORK' || code === 'ETIMEDOUT') {
+    return true;
+  }
+  const msgParts: string[] = [];
+  if (typeof errObj.message === 'string') msgParts.push(errObj.message);
+  if (errObj.response?.data !== undefined) {
+    try {
+      msgParts.push(
+        typeof errObj.response.data === 'string'
+          ? errObj.response.data
+          : JSON.stringify(errObj.response.data),
+      );
+    } catch {
+      // Ignore serialization failures
+    }
+  }
+  const hay = msgParts.join(' ').toLowerCase();
+  return (
+    hay.includes('network error') ||
+    hay.includes('timeout') ||
+    hay.includes('500002593')
+  );
+}
+
+async function withTransientRetry<T>(
+  fn: () => Promise<T>,
+  delaysMs: readonly number[] = [800, 1500],
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (attempt >= delaysMs.length || !isTransientGatewayError(error)) {
+        throw error;
+      }
+      const waitMs: number = delaysMs[attempt];
+      attempt += 1;
+      logger.warn(`检测到瞬时网关或网络波动，${waitMs}ms 后进行第 ${attempt} 次重试`, error);
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, waitMs);
+      });
+    }
+  }
+}
+
 export async function fetchBoard(): Promise<BoardResponse> {
   try {
-    const res = await axiosForBackend<BoardResponse>({
-      url: '/api/radar/board',
-      method: 'GET',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<BoardResponse>({
+        url: '/api/radar/board',
+        method: 'GET',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('获取早会与待办看板失败', error);
@@ -62,11 +125,13 @@ export async function updateRadarItem(
   payload: UpdateRadarItemRequest,
 ): Promise<RadarItemDto> {
   try {
-    const res = await axiosForBackend<RadarItemDto>({
-      url: `/api/radar/items/${id}`,
-      method: 'PATCH',
-      data: payload,
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<RadarItemDto>({
+        url: `/api/radar/items/${id}`,
+        method: 'PATCH',
+        data: payload,
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('更新待办失败', error);
@@ -76,10 +141,12 @@ export async function updateRadarItem(
 
 export async function deleteRadarItem(id: string): Promise<DeleteRadarItemResponse> {
   try {
-    const res = await axiosForBackend<DeleteRadarItemResponse>({
-      url: `/api/radar/items/${id}`,
-      method: 'DELETE',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<DeleteRadarItemResponse>({
+        url: `/api/radar/items/${id}`,
+        method: 'DELETE',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('删除待办失败', error);
@@ -120,11 +187,13 @@ export async function renameCategory(
   payload: RenameCategoryRequest,
 ): Promise<CategoriesResponse> {
   try {
-    const res = await axiosForBackend<CategoriesResponse>({
-      url: `/api/radar/categories/${encodeURIComponent(oldName)}`,
-      method: 'PATCH',
-      data: payload,
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<CategoriesResponse>({
+        url: `/api/radar/categories/${encodeURIComponent(oldName)}`,
+        method: 'PATCH',
+        data: payload,
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('重命名分组失败', error);
@@ -134,10 +203,12 @@ export async function renameCategory(
 
 export async function deleteCategory(name: string): Promise<DeleteCategoryResponse> {
   try {
-    const res = await axiosForBackend<DeleteCategoryResponse>({
-      url: `/api/radar/categories/${encodeURIComponent(name)}`,
-      method: 'DELETE',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<DeleteCategoryResponse>({
+        url: `/api/radar/categories/${encodeURIComponent(name)}`,
+        method: 'DELETE',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('删除分组失败', error);
@@ -161,10 +232,12 @@ export async function restoreCategory(payload: RestoreCategoryRequest): Promise<
 
 export async function fetchSyncStatus(): Promise<SyncStatusDto> {
   try {
-    const res = await axiosForBackend<SyncStatusDto>({
-      url: '/api/radar/sync-status',
-      method: 'GET',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<SyncStatusDto>({
+        url: '/api/radar/sync-status',
+        method: 'GET',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('查询同步状态失败', error);
@@ -201,11 +274,13 @@ export async function createTopic(payload: CreateTopicRequest): Promise<TopicDto
 
 export async function updateTopic(id: string, payload: UpdateTopicRequest): Promise<TopicDto> {
   try {
-    const res = await axiosForBackend<TopicDto>({
-      url: `/api/radar/topics/${id}`,
-      method: 'PATCH',
-      data: payload,
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<TopicDto>({
+        url: `/api/radar/topics/${id}`,
+        method: 'PATCH',
+        data: payload,
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('更新事项失败', error);
@@ -229,10 +304,12 @@ export async function mergeTopic(id: string, payload: MergeTopicRequest): Promis
 
 export async function deleteTopic(id: string): Promise<DeleteTopicResponse> {
   try {
-    const res = await axiosForBackend<DeleteTopicResponse>({
-      url: `/api/radar/topics/${id}`,
-      method: 'DELETE',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<DeleteTopicResponse>({
+        url: `/api/radar/topics/${id}`,
+        method: 'DELETE',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('删除事项失败', error);
@@ -262,11 +339,13 @@ export async function updateTopicLog(
   payload: UpdateTopicLogRequest,
 ): Promise<TopicLogDto> {
   try {
-    const res = await axiosForBackend<TopicLogDto>({
-      url: `/api/radar/topic-logs/${id}`,
-      method: 'PATCH',
-      data: payload,
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<TopicLogDto>({
+        url: `/api/radar/topic-logs/${id}`,
+        method: 'PATCH',
+        data: payload,
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('更新事项进度失败', error);
@@ -276,10 +355,12 @@ export async function updateTopicLog(
 
 export async function deleteTopicLog(id: string): Promise<DeleteTopicLogResponse> {
   try {
-    const res = await axiosForBackend<DeleteTopicLogResponse>({
-      url: `/api/radar/topic-logs/${id}`,
-      method: 'DELETE',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<DeleteTopicLogResponse>({
+        url: `/api/radar/topic-logs/${id}`,
+        method: 'DELETE',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('删除事项进度失败', error);
@@ -289,10 +370,12 @@ export async function deleteTopicLog(id: string): Promise<DeleteTopicLogResponse
 
 export async function fetchLlmConfig(): Promise<LlmConfigDto> {
   try {
-    const res = await axiosForBackend<LlmConfigDto>({
-      url: '/api/radar/llm-config',
-      method: 'GET',
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<LlmConfigDto>({
+        url: '/api/radar/llm-config',
+        method: 'GET',
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('获取模型配置失败', error);
@@ -302,11 +385,13 @@ export async function fetchLlmConfig(): Promise<LlmConfigDto> {
 
 export async function updateLlmConfig(payload: UpdateLlmConfigRequest): Promise<LlmConfigDto> {
   try {
-    const res = await axiosForBackend<LlmConfigDto>({
-      url: '/api/radar/llm-config',
-      method: 'PUT',
-      data: payload,
-    });
+    const res = await withTransientRetry(() =>
+      axiosForBackend<LlmConfigDto>({
+        url: '/api/radar/llm-config',
+        method: 'PUT',
+        data: payload,
+      }),
+    );
     return res.data;
   } catch (error) {
     logger.error('保存模型配置失败', error);

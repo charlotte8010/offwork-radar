@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { logger } from '@lark-apaas/client-toolkit/logger';
+import { toast } from 'sonner';
 import {
   Archive,
   Check,
@@ -686,6 +687,7 @@ export default function RadarPage() {
       clearExitAnim(item.id);
       applyLocalHold(item, !nextHold);
       setErrorMsg('同步挂起状态失败，请重试');
+      toast.error('网络或云端服务波动，操作未保存，已恢复原状态，请再试一次');
     }
   };
 
@@ -809,6 +811,7 @@ export default function RadarPage() {
           triggerEnterAnim(item.id);
         }
         setErrorMsg('同步归档状态失败，请重试');
+        toast.error('网络或云端服务波动，操作未保存，已恢复原状态，请再试一次');
       }
       return;
     }
@@ -844,6 +847,7 @@ export default function RadarPage() {
       clearExitAnim(item.id);
       applyLocalDone(item, true);
       setErrorMsg('恢复未完成状态失败，请重试');
+      toast.error('网络或云端服务波动，操作未保存，已恢复原状态，请再试一次');
     }
   };
 
