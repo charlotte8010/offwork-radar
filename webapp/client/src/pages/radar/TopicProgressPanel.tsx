@@ -914,7 +914,7 @@ export default function TopicProgressPanel({
                     </button>
                   </div>
                 ) : null}
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                     {!tpParent && hasChildren ? (
                       <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
@@ -923,16 +923,16 @@ export default function TopicProgressPanel({
                       {tp.name}
                     </h3>
                     <span
-                      className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
+                      className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
                     >
                       {meta.label}
                     </span>
-                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                    <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
                       {tp.category}
                     </span>
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <div className="flex max-w-full flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       title={tp.pinned ? '取消置顶' : '置顶事项'}
@@ -1321,7 +1321,7 @@ export default function TopicProgressPanel({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {parentDirectTodos.length > 0 || unlinkedActiveTodos.length > 0 ? (
-                <div className="inline-flex items-center gap-1">
+                <div className="inline-flex min-w-0 max-w-full items-center gap-1">
                   <select
                     value={selectedLinkTodoId}
                     onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
@@ -1330,7 +1330,7 @@ export default function TopicProgressPanel({
                         [tp.id]: e.target.value,
                       }))
                     }
-                    className="h-7 max-w-[230px] rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB]"
+                    className="h-7 min-w-0 max-w-full rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB] sm:max-w-[230px]"
                   >
                     <option value="">关联现有待办...</option>
                     {tpParent && parentDirectTodos.length > 0 ? (
@@ -1702,7 +1702,7 @@ export default function TopicProgressPanel({
                           key={lg.id}
                           className="rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
                         >
-                          <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
                             <div className="min-w-0 flex-1 leading-relaxed text-[#1E293B] break-words [overflow-wrap:anywhere]">
                               <span
                                 className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${srcMeta.cls}`}
@@ -1714,7 +1714,7 @@ export default function TopicProgressPanel({
                               </span>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#64748B]">
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#64748B] sm:shrink-0">
                               {lg.sourceImages.length > 0 ? (
                                 <button
                                   type="button"
@@ -1784,7 +1784,7 @@ export default function TopicProgressPanel({
   };
 
   return (
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-4">
       {panelError ? (
         <div className="flex items-center justify-between rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-xs text-[#DC2626]">
           <span>{panelError}</span>
@@ -2036,7 +2036,7 @@ export default function TopicProgressPanel({
       ) : viewMode === 'split' ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left Directory */}
-          <div className="space-y-1.5 rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:col-span-4">
+          <div className="min-w-0 space-y-1.5 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:col-span-4">
             {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
               const selected: boolean = activeSplitTopic?.id === tp.id;
               const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
@@ -2119,13 +2119,13 @@ export default function TopicProgressPanel({
                     {tp.summary ? (
                       <div className="mt-1 truncate text-[11px] text-[#64748B]">{tp.summary}</div>
                     ) : null}
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#64748B] tabular-nums">
-                      <span>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#64748B] tabular-nums">
+                      <span className="min-w-0 truncate">
                         {tp.leadOwner ? `负责人 ${tp.leadOwner} · ` : ''}
                         {tp.contacts.length > 0 ? `沟通 ${tp.contacts.length} 人 · ` : ''}
                         剩 {totalTodosCount} 项待办
                       </span>
-                      <span>更新 {formatShortDate(tp.lastActivityDate)}</span>
+                      <span className="shrink-0">更新 {formatShortDate(tp.lastActivityDate)}</span>
                     </div>
                   </div>
 
@@ -2197,13 +2197,13 @@ export default function TopicProgressPanel({
           </div>
 
           {/* Right Detail */}
-          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-8">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-8">
             {activeSplitTopic ? renderTopicDetail(activeSplitTopic) : null}
           </div>
         </div>
       ) : (
         /* Collapsible Card Flow View */
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3">
           {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
             const expanded: boolean = expandedCardIds.includes(tp.id);
             const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
@@ -2238,48 +2238,48 @@ export default function TopicProgressPanel({
                     cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
                   } ${isChildCard ? 'bg-[#F8FAFC]/50' : ''}`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                     <button
                       type="button"
                       onClick={() => toggleExpandCard(cardTp.id)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                      className="flex w-full min-w-0 cursor-pointer items-start gap-2 text-left sm:w-auto sm:min-w-[240px] sm:flex-1"
                     >
-                      <span className="shrink-0 text-[#64748B]">
+                      <span className="mt-0.5 shrink-0 text-[#64748B]">
                         {cardExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
                       </span>
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
                         {isChildCard ? (
                           <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
                         ) : isFolder ? (
                           <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
                         ) : null}
-                        <span className="text-sm font-semibold text-[#1E293B]">
+                        <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
                           {cardTp.name}
                         </span>
                         <span
-                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
+                          className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
                         >
                           {cardMeta.label}
                         </span>
                         {!isChildCard && isFolder ? (
-                          <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
+                          <span className="shrink-0 whitespace-nowrap rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
                             {children.length} 个子需求
                           </span>
                         ) : null}
-                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                        <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
                           剩 {cardTodoEntries.length} 项待办
                         </span>
-                        <span className="text-[11px] text-[#64748B] tabular-nums">
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[#64748B] tabular-nums">
                           更新 {formatShortDate(cardTp.lastActivityDate)}
                         </span>
                       </div>
                     </button>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex max-w-full flex-wrap items-center gap-1.5 pl-6 sm:pl-0">
                       {!isChildCard && children.length > 0 ? (
                         <button
                           type="button"
@@ -2353,7 +2353,7 @@ export default function TopicProgressPanel({
                   {/* Collapsed Summary Preview */}
                   {!cardExpanded ? (
                     <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#F1F5F9] pt-2.5 text-xs md:grid-cols-2">
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1">
                         <div className="text-[11px] font-medium text-[#64748B]">最近进度</div>
                         {cardTp.logs.length > 0 ? (
                           cardTp.logs.slice(0, 2).map((lg: TopicLogDto) => (
@@ -2368,7 +2368,7 @@ export default function TopicProgressPanel({
                           <div className="text-[11px] text-[#94A3B8]">暂无进度记录</div>
                         )}
                       </div>
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1">
                         <div className="text-[11px] font-medium text-[#64748B]">剩余待办</div>
                         {cardTodoEntries.length > 0 ? (
                           cardTodoEntries.slice(0, 3).map(({ todo: td, fromChild }) => (
@@ -2412,7 +2412,7 @@ export default function TopicProgressPanel({
               <div key={tp.id} className="space-y-2">
                 {renderCardItem(tp, false)}
                 {!isChildrenCollapsed && children.length > 0 ? (
-                  <div className="ml-5 space-y-2 border-l-2 border-[#E2E8F0] pl-3">
+                  <div className="ml-2.5 space-y-2 border-l-2 border-[#E2E8F0] pl-2.5 sm:ml-5 sm:pl-3">
                     {children.map((ch: TopicDto) => renderCardItem(ch, true))}
                   </div>
                 ) : null}

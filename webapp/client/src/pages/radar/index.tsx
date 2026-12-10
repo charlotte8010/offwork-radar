@@ -1263,7 +1263,7 @@ export default function RadarPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] pb-24 text-[#1E293B] antialiased">
+    <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] pb-24 text-[#1E293B] antialiased">
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
         {/* Header */}
         <header className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-[#E2E8F0] pb-4">

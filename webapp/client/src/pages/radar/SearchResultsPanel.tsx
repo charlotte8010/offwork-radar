@@ -574,10 +574,10 @@ export default function SearchResultsPanel({
                     topic.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                       {parentTopic ? (
-                        <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                        <span className="shrink-0 whitespace-nowrap rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
                           {renderHighlightedText(parentTopic.name, query)} /
                         </span>
                       ) : null}
@@ -585,11 +585,11 @@ export default function SearchResultsPanel({
                         {renderHighlightedText(topic.name, query)}
                       </span>
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                        className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
                       >
                         {badge.label}
                       </span>
-                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                      <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
                         {renderHighlightedText(topic.category || '版本迭代', query)}
                       </span>
                       {topic.leadOwner ? (
@@ -599,7 +599,7 @@ export default function SearchResultsPanel({
                       ) : null}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
                       <button
                         type="button"
                         title={topic.pinned ? '取消置顶' : '置顶事项'}
