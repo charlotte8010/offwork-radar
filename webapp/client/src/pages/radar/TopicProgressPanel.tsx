@@ -53,7 +53,7 @@ interface TopicProgressPanelProps {
   onToggleTodo: (item: RadarItemDto) => Promise<void>;
   onToggleHoldTodo: (item: RadarItemDto) => Promise<void>;
   onEditTodo: (item: RadarItemDto) => void;
-  onCreateTodoForTopic: (topic: TopicDto, title: string, dueDate: string) => Promise<void>;
+  onOpenCreateTodoForTopic: (topic: TopicDto) => void;
   onAssignTodoTopic: (todoId: string, topicId: string | null) => Promise<void>;
   onOpenImage: (images: RadarImageRef[], index: number, title: string) => void;
   onOpenSuggestModal: () => void;
@@ -127,7 +127,7 @@ export default function TopicProgressPanel({
   onToggleTodo,
   onToggleHoldTodo,
   onEditTodo,
-  onCreateTodoForTopic,
+  onOpenCreateTodoForTopic,
   onAssignTodoTopic,
   onOpenImage,
   onOpenSuggestModal,
@@ -186,10 +186,7 @@ export default function TopicProgressPanel({
   const [mergeTargetId, setMergeTargetId] = useState<string>('');
   const [deletingTopicId, setDeletingTopicId] = useState<string>('');
 
-  // Quick todo creation & linking per topic
-  const [addingTodoForTopicId, setAddingTodoForTopicId] = useState<string>('');
-  const [quickTodoTitle, setQuickTodoTitle] = useState<string>('');
-  const [quickTodoDue, setQuickTodoDue] = useState<string>('待定');
+  // Quick todo linking per topic
   const [linkTodoSelectMap, setLinkTodoSelectMap] = useState<Record<string, string>>({});
 
   // Quick log input per topic
@@ -623,20 +620,6 @@ export default function TopicProgressPanel({
     }
   };
 
-  const handleQuickCreateTodo = async (tp: TopicDto) => {
-    const clean: string = quickTodoTitle.trim();
-    if (!clean) return;
-    setPanelError('');
-    try {
-      await onCreateTodoForTopic(tp, clean, quickTodoDue.trim() || '待定');
-      setQuickTodoTitle('');
-      setQuickTodoDue('待定');
-      setAddingTodoForTopicId('');
-    } catch {
-      setPanelError('新增待办失败，请重试');
-    }
-  };
-
   const handleCopyReport = async () => {
     if (filteredTree.length === 0) return;
     const formatTopicLines = (
@@ -767,7 +750,6 @@ export default function TopicProgressPanel({
     const isEditingThis: boolean = editingTopicId === tp.id;
     const isMergingThis: boolean = mergingTopicId === tp.id;
     const isDeletingThis: boolean = deletingTopicId === tp.id;
-    const isAddingTodo: boolean = addingTodoForTopicId === tp.id;
     const selectedLinkTodoId: string = linkTodoSelectMap[tp.id] ?? '';
     const adoptableTopics: TopicDto[] = !tpParent
       ? topLevelTopics.filter(
@@ -1401,11 +1383,7 @@ export default function TopicProgressPanel({
 
               <button
                 type="button"
-                onClick={() => {
-                  setAddingTodoForTopicId(isAddingTodo ? '' : tp.id);
-                  setQuickTodoTitle('');
-                  setQuickTodoDue('待定');
-                }}
+                onClick={() => onOpenCreateTodoForTopic(tp)}
                 className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] font-medium text-[#1E293B] hover:bg-[#F1F5F9]"
               >
                 <Plus className="h-3 w-3" />
@@ -1413,54 +1391,6 @@ export default function TopicProgressPanel({
               </button>
             </div>
           </div>
-
-          {isAddingTodo ? (
-            <div className="mb-2.5 space-y-2 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] p-2.5">
-              <textarea
-                rows={2}
-                value={quickTodoTitle}
-                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                  setQuickTodoTitle(e.target.value)
-                }
-                onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void handleQuickCreateTodo(tp);
-                  }
-                }}
-                placeholder="输入关联到此事项的新待办（Enter 添加，Shift+Enter 换行）"
-                className="w-full resize-y rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <input
-                  type="text"
-                  value={quickTodoDue}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    setQuickTodoDue(e.target.value)
-                  }
-                  placeholder="截止（如 12-05）"
-                  className="h-7 w-full rounded border border-[#CBD5E1] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:w-32"
-                />
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!quickTodoTitle.trim()}
-                    onClick={() => void handleQuickCreateTodo(tp)}
-                    className="h-7 cursor-pointer rounded bg-[#2563EB] px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-                  >
-                    添加
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAddingTodoForTopicId('')}
-                    className="h-7 cursor-pointer rounded border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B]"
-                  >
-                    取消
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : null}
 
           {tpTodoEntries.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs text-[#64748B]">

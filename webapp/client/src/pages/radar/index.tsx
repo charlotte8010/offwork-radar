@@ -19,6 +19,7 @@ import type {
   BoardResponse,
   CategoriesResponse,
   CoreGroupInfo,
+  CreateRadarItemRequest,
   DeleteCategoryResponse,
   RadarImageRef,
   RadarItemDto,
@@ -30,7 +31,7 @@ import type {
   UpdateRadarItemRequest,
 } from '@shared/api.interface';
 import { radarApi } from '@/api';
-import EditRadarItemModal from './EditRadarItemModal';
+import EditRadarItemModal, { type CreateTodoDefaults } from './EditRadarItemModal';
 import ImageLightboxModal from './ImageLightboxModal';
 import LlmSettingsModal from './LlmSettingsModal';
 import SearchResultsPanel from './SearchResultsPanel';
@@ -147,13 +148,8 @@ export default function RadarPage() {
     status: 'idle',
   });
 
-  // New Todo inline form state
-  const [showNewTodo, setShowNewTodo] = useState<boolean>(false);
-  const [newTodoTitle, setNewTodoTitle] = useState<string>('');
-  const [newTodoCategory, setNewTodoCategory] = useState<string>('版本迭代');
-  const [newTodoSubTag, setNewTodoSubTag] = useState<string>('常规');
-  const [newTodoDue, setNewTodoDue] = useState<string>('待定');
-  const [submittingTodo, setSubmittingTodo] = useState<boolean>(false);
+  // New Todo modal state
+  const [createTodoDefaults, setCreateTodoDefaults] = useState<CreateTodoDefaults | null>(null);
 
   const showBanner = useCallback((message: string, onUndo: () => Promise<void> | void) => {
     setUndoBanner({ id: Date.now(), message, onUndo });
@@ -497,12 +493,6 @@ export default function RadarPage() {
     }
     return map;
   }, [topics]);
-
-  useEffect(() => {
-    if (categories.length > 0 && !categories.includes(newTodoCategory)) {
-      setNewTodoCategory(categories[0]);
-    }
-  }, [categories, newTodoCategory]);
 
   const compareRadarItems = useCallback((a: RadarItemDto, b: RadarItemDto): number => {
     const ap: boolean = Boolean(a.pinned);
@@ -932,36 +922,24 @@ export default function RadarPage() {
     }
   };
 
-  const handleAddTodo = async () => {
-    const title: string = newTodoTitle.trim();
-    if (!title || submittingTodo) return;
-    setSubmittingTodo(true);
-    try {
-      const targetCat: string =
-        activeCategory !== '全部' &&
-        activeCategory !== ARCHIVE_TAB &&
-        activeCategory !== ON_HOLD_TAB
-          ? activeCategory
-          : newTodoCategory || '日常协作';
-      const created: RadarItemDto = await radarApi.createRadarItem({
-        section: 'todo',
-        title,
-        category: targetCat,
-        subTag: newTodoSubTag.trim() || '常规',
-        dueDate: newTodoDue.trim() || '待定',
-        priority: 'medium',
-      });
-      setBoard((prev: BoardResponse | null) =>
-        prev ? { ...prev, todos: [created, ...prev.todos] } : prev,
-      );
-      setNewTodoTitle('');
-      setShowNewTodo(false);
-    } catch (error) {
-      logger.error('新建待办失败', error);
-      setErrorMsg('保存待办失败，请重试');
-    } finally {
-      setSubmittingTodo(false);
+  const handleCreateTodo = async (payload: CreateRadarItemRequest) => {
+    const created: RadarItemDto = await radarApi.createRadarItem(payload);
+    setBoard((prev: BoardResponse | null) => {
+      if (!prev) return prev;
+      const nextCats: string[] =
+        created.category && !prev.categories.includes(created.category)
+          ? [...prev.categories, created.category]
+          : prev.categories;
+      return {
+        ...prev,
+        categories: nextCats,
+        todos: [created, ...prev.todos],
+      };
+    });
+    if (payload.topicId) {
+      void refreshTopicsSilently();
     }
+    setCreateTodoDefaults(null);
   };
 
   const handleDeleteItem = async (item: RadarItemDto) => {
@@ -1249,19 +1227,6 @@ export default function RadarPage() {
   };
 
   const coreGroups: CoreGroupInfo[] = board?.meta.coreGroups ?? [];
-
-  const handleCreateTodoForTopic = async (topic: TopicDto, title: string, dueDate: string) => {
-    await radarApi.createRadarItem({
-      section: 'todo',
-      title,
-      category: topic.category || '版本迭代',
-      subTag: topic.name.slice(0, 20),
-      dueDate: dueDate || '待定',
-      priority: 'medium',
-      topicId: topic.id,
-    });
-    await loadBoard(true);
-  };
 
   const handleAssignTodoTopic = async (todoId: string, topicId: string | null) => {
     await radarApi.updateRadarItem(todoId, { topicId });
@@ -1552,7 +1517,14 @@ export default function RadarPage() {
             onToggleTodo={handleToggleDone}
             onToggleHoldTodo={handleToggleHold}
             onEditTodo={(item: RadarItemDto) => setEditingItem(item)}
-            onCreateTodoForTopic={handleCreateTodoForTopic}
+            onOpenCreateTodoForTopic={(tp: TopicDto) =>
+              setCreateTodoDefaults({
+                category: tp.category || '版本迭代',
+                subTag: tp.name.slice(0, 20),
+                dueDate: '待定',
+                topicId: tp.id,
+              })
+            }
             onAssignTodoTopic={handleAssignTodoTopic}
             onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
             onOpenSuggestModal={() => setShowSuggestModal(true)}
@@ -1772,80 +1744,26 @@ export default function RadarPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowNewTodo((v: boolean) => !v)}
-                    className="cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#1E293B] hover:bg-[#F1F5F9]"
-                  >
-                    {showNewTodo ? '收起新建' : '+ 新建待办'}
-                  </button>
-                </div>
-              </div>
-
-              {showNewTodo ? (
-                <div className="mb-3 space-y-2 rounded-lg border border-[#E2E8F0] bg-white p-3">
-                  <textarea
-                    rows={2}
-                    value={newTodoTitle}
-                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                      setNewTodoTitle(e.target.value)
-                    }
-                    onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void handleAddTodo();
-                      }
-                    }}
-                    placeholder="待办内容（Enter 保存，Shift+Enter 换行）"
-                    className="w-full resize-y rounded-md border border-[#E2E8F0] px-2.5 py-2 text-sm leading-relaxed outline-none focus:border-[#2563EB]"
-                  />
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                    <select
-                      value={
+                    onClick={() => {
+                      const defaultCat: string =
                         activeCategory !== '全部' &&
                         activeCategory !== ARCHIVE_TAB &&
                         activeCategory !== ON_HOLD_TAB
                           ? activeCategory
-                          : newTodoCategory
-                      }
-                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                        setNewTodoCategory(e.target.value)
-                      }
-                      className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs outline-none focus:border-[#2563EB] sm:col-span-3"
-                    >
-                      {categories.map((c: string) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={newTodoSubTag}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setNewTodoSubTag(e.target.value)
-                      }
-                      placeholder="子标签（如 V5.5）"
-                      className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs outline-none focus:border-[#2563EB] sm:col-span-4"
-                    />
-                    <input
-                      type="text"
-                      value={newTodoDue}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setNewTodoDue(e.target.value)
-                      }
-                      placeholder="截止（如 2026-11-28）"
-                      className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs outline-none focus:border-[#2563EB] sm:col-span-3"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleAddTodo()}
-                      disabled={submittingTodo || !newTodoTitle.trim()}
-                      className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50 sm:col-span-2"
-                    >
-                      保存
-                    </button>
-                  </div>
+                          : categories[0] || '版本迭代';
+                      setCreateTodoDefaults({
+                        category: defaultCat,
+                        subTag: activeSubTag !== '全部' ? activeSubTag : '常规',
+                        dueDate: '待定',
+                        topicId: null,
+                      });
+                    }}
+                    className="cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#1E293B] hover:bg-[#F1F5F9]"
+                  >
+                    + 新建待办
+                  </button>
                 </div>
-              ) : null}
+              </div>
 
               {/* Category Tabs (All + Custom Categories + Add + Archived) */}
               <div
@@ -2484,6 +2402,15 @@ export default function RadarPage() {
           topics={topics}
           onClose={() => setEditingItem(null)}
           onSave={handleEditItem}
+        />
+      ) : null}
+      {createTodoDefaults ? (
+        <EditRadarItemModal
+          createDefaults={createTodoDefaults}
+          categories={categories}
+          topics={topics}
+          onClose={() => setCreateTodoDefaults(null)}
+          onCreate={handleCreateTodo}
         />
       ) : null}
       {showSuggestModal ? (
