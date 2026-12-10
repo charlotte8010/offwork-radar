@@ -476,13 +476,13 @@ export default function TopicAiScanModal({
               <label className="mb-1 block font-medium text-[#475569]">
                 扫描要求（选填，修改后可点重 Roll 立刻按新要求重整）
               </label>
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 maxLength={500}
                 value={scanPrompt}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setScanPrompt(e.target.value)}
+                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setScanPrompt(e.target.value)}
                 placeholder="例如：重点关注和前后端对齐的排期、接口卡点与审核进展，排除打包广播"
-                className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                className="w-full resize-y rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
               />
             </div>
 
@@ -617,7 +617,7 @@ export default function TopicAiScanModal({
                 {applyMeta ? (
                   <div className="space-y-2.5">
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                      <div className="sm:col-span-4">
+                      <div className="sm:col-span-5">
                         <label className="mb-1 block text-[11px] font-medium text-[#475569]">
                           负责人
                         </label>
@@ -631,20 +631,20 @@ export default function TopicAiScanModal({
                           className="h-8 w-full rounded border border-[#CBD5E1] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
                         />
                       </div>
-                      <div className="sm:col-span-8">
-                        <label className="mb-1 block text-[11px] font-medium text-[#475569]">
-                          阶段摘要
-                        </label>
-                        <input
-                          type="text"
-                          value={editSummary}
-                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                            setEditSummary(e.target.value)
-                          }
-                          placeholder="一句话概括当前阶段与核心结论"
-                          className="h-8 w-full rounded border border-[#CBD5E1] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
-                        />
-                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-[#475569]">
+                        阶段摘要
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editSummary}
+                        onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                          setEditSummary(e.target.value)
+                        }
+                        placeholder="分点概括当前阶段与核心结论（支持换行）"
+                        className="w-full resize-y rounded border border-[#CBD5E1] px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
+                      />
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-medium text-[#475569]">
@@ -791,7 +791,7 @@ export default function TopicAiScanModal({
                                 </div>
                               </div>
                               <textarea
-                                rows={2}
+                                rows={4}
                                 value={lg.content}
                                 onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                                   setLogs((prev) =>
@@ -800,8 +800,8 @@ export default function TopicAiScanModal({
                                     ),
                                   )
                                 }
-                                placeholder="填写该日期的具体进展或结论"
-                                className="w-full rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                                placeholder="填写该日期的具体进展或结论（支持换行与分点）"
+                                className="w-full resize-y rounded border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
                               />
                               {ctxOpen && lg.sourceContext ? (
                                 <div className="whitespace-pre-wrap rounded border border-[#E2E8F0] bg-white px-2.5 py-2 text-[11px] text-[#475569] break-words [overflow-wrap:anywhere]">
@@ -892,7 +892,9 @@ export default function TopicAiScanModal({
                               ) : null}
                               {inOtherTopic ? (
                                 <span className="rounded border border-[#FDE68A] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] text-[#B45309]">
-                                  原属：{mt.currentTopicName || '其他事项'}（勾选后移入）
+                                  {parentId && mt.currentTopicId === parentId
+                                    ? `原属主需求：${mt.currentTopicName || '主需求'}（勾选后归入本子需求，主需求仍自动继承）`
+                                    : `原属：${mt.currentTopicName || '其他事项'}（勾选后移入）`}
                                 </span>
                               ) : null}
                             </div>
@@ -1017,31 +1019,31 @@ export default function TopicAiScanModal({
                                 </select>
                               </div>
                               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                                <input
-                                  type="text"
+                                <textarea
+                                  rows={2}
                                   value={nt.prepare}
-                                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                                     setNewTodos((prev) =>
                                       prev.map((x) =>
                                         x.id === nt.id ? { ...x, prepare: e.target.value } : x,
                                       ),
                                     )
                                   }
-                                  placeholder="需准备（可选）"
-                                  className="h-7 rounded border border-[#CBD5E1] bg-white px-2 text-[11px] text-[#475569]"
+                                  placeholder="需准备（可选，支持换行）"
+                                  className="w-full resize-y rounded border border-[#CBD5E1] bg-white px-2 py-1.5 text-[11px] leading-relaxed text-[#475569] outline-none focus:border-[#2563EB]"
                                 />
-                                <input
-                                  type="text"
+                                <textarea
+                                  rows={2}
                                   value={nt.askWho}
-                                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                                     setNewTodos((prev) =>
                                       prev.map((x) =>
                                         x.id === nt.id ? { ...x, askWho: e.target.value } : x,
                                       ),
                                     )
                                   }
-                                  placeholder="需沟通对象与问题（可选）"
-                                  className="h-7 rounded border border-[#CBD5E1] bg-white px-2 text-[11px] text-[#475569]"
+                                  placeholder="需沟通对象与问题（可选，支持换行）"
+                                  className="w-full resize-y rounded border border-[#CBD5E1] bg-white px-2 py-1.5 text-[11px] leading-relaxed text-[#475569] outline-none focus:border-[#2563EB]"
                                 />
                               </div>
                               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">

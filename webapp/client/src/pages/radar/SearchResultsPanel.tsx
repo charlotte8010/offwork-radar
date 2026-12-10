@@ -419,7 +419,7 @@ export default function SearchResultsPanel({
                       />
                       <span
                         onClick={() => void onToggleDone(item)}
-                        className={`min-w-0 flex-1 cursor-pointer text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] ${
+                        className={`min-w-0 flex-1 cursor-pointer whitespace-pre-line text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] ${
                           item.done ? 'text-[#64748B] line-through' : 'text-[#1E293B]'
                         }`}
                       >
@@ -485,13 +485,13 @@ export default function SearchResultsPanel({
                   </div>
 
                   <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 pl-6 text-xs text-[#64748B] sm:grid-cols-3">
-                    <div className="min-w-0 break-words [overflow-wrap:anywhere]">
+                    <div className="min-w-0 whitespace-pre-line break-words [overflow-wrap:anywhere]">
                       <span className="font-medium text-[#1E293B]">需准备：</span>
                       {item.prepare
                         ? renderRichText(item.prepare, { toLingxiUrl, shouldOpenBlank, query })
                         : '暂无'}
                     </div>
-                    <div className="min-w-0 break-words [overflow-wrap:anywhere]">
+                    <div className="min-w-0 whitespace-pre-line break-words [overflow-wrap:anywhere]">
                       <span className="font-medium text-[#1E293B]">需沟通：</span>
                       {item.askWho
                         ? renderRichText(item.askWho, { toLingxiUrl, shouldOpenBlank, query })
@@ -600,7 +600,7 @@ export default function SearchResultsPanel({
                         ) : null}
                       </div>
                       {topic.summary ? (
-                        <p className="mt-1 min-w-0 text-xs text-[#475569] break-words [overflow-wrap:anywhere]">
+                        <p className="mt-1 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
                           {renderRichText(topic.summary, { toLingxiUrl, shouldOpenBlank, query })}
                         </p>
                       ) : null}
@@ -636,7 +636,7 @@ export default function SearchResultsPanel({
                       {matchedLogs.map((lg: TopicLogDto) => (
                         <div
                           key={lg.id}
-                          className="min-w-0 text-xs text-[#334155] break-words [overflow-wrap:anywhere]"
+                          className="min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#334155] break-words [overflow-wrap:anywhere]"
                         >
                           <span className="mr-1.5 text-[11px] text-[#64748B] tabular-nums">
                             {lg.logDate}

@@ -1625,7 +1625,7 @@ export default function RadarPage() {
                                   {item.category || '个人备忘'}
                                 </span>
                                 <span
-                                  className={`min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-sm leading-relaxed transition-colors duration-200 ${
+                                  className={`min-w-0 flex-1 whitespace-pre-line break-words [overflow-wrap:anywhere] text-sm leading-relaxed transition-colors duration-200 ${
                                     item.done || isExiting
                                       ? 'text-[#64748B] line-through'
                                       : 'text-[#1E293B]'
@@ -1723,24 +1723,27 @@ export default function RadarPage() {
                 )}
               </div>
 
-              <div className="mt-3 flex gap-2 border-t border-[#E2E8F0] pt-3">
-                <input
-                  type="text"
+              <div className="mt-3 flex items-start gap-2 border-t border-[#E2E8F0] pt-3">
+                <textarea
+                  rows={2}
                   value={standupInput}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                     setStandupInput(e.target.value)
                   }
-                  onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                    if (e.key === 'Enter') void handleAddStandup();
+                  onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleAddStandup();
+                    }
                   }}
-                  placeholder="记一条早会要同步的待办，回车保存"
-                  className="h-8 flex-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-sm text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
+                  placeholder="记一条早会要同步的待办（Enter 保存，Shift+Enter 换行）"
+                  className="flex-1 resize-y rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
                 />
                 <button
                   type="button"
                   onClick={() => void handleAddStandup()}
                   disabled={submittingStandup || !standupInput.trim()}
-                  className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-3.5 text-xs font-medium text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
+                  className="h-9 shrink-0 cursor-pointer rounded-md bg-[#2563EB] px-3.5 text-xs font-medium text-white transition hover:bg-[#1D4ED8] disabled:opacity-50"
                 >
                   添加
                 </button>
@@ -1778,64 +1781,69 @@ export default function RadarPage() {
               </div>
 
               {showNewTodo ? (
-                <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#E2E8F0] bg-white p-3 sm:grid-cols-12">
-                  <input
-                    type="text"
+                <div className="mb-3 space-y-2 rounded-lg border border-[#E2E8F0] bg-white p-3">
+                  <textarea
+                    rows={2}
                     value={newTodoTitle}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                       setNewTodoTitle(e.target.value)
                     }
-                    onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                      if (e.key === 'Enter') void handleAddTodo();
+                    onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void handleAddTodo();
+                      }
                     }}
-                    placeholder="待办内容"
-                    className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-sm outline-none focus:border-[#2563EB] sm:col-span-5"
+                    placeholder="待办内容（Enter 保存，Shift+Enter 换行）"
+                    className="w-full resize-y rounded-md border border-[#E2E8F0] px-2.5 py-2 text-sm leading-relaxed outline-none focus:border-[#2563EB]"
                   />
-                  <select
-                    value={
-                      activeCategory !== '全部' &&
-                      activeCategory !== ARCHIVE_TAB &&
-                      activeCategory !== ON_HOLD_TAB
-                        ? activeCategory
-                        : newTodoCategory
-                    }
-                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                      setNewTodoCategory(e.target.value)
-                    }
-                    className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs outline-none focus:border-[#2563EB] sm:col-span-2"
-                  >
-                    {categories.map((c: string) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={newTodoSubTag}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setNewTodoSubTag(e.target.value)
-                    }
-                    placeholder="子标签（如 V5.5）"
-                    className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs outline-none focus:border-[#2563EB] sm:col-span-2"
-                  />
-                  <input
-                    type="text"
-                    value={newTodoDue}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setNewTodoDue(e.target.value)
-                    }
-                    placeholder="截止（如 2026-11-28）"
-                    className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs outline-none focus:border-[#2563EB] sm:col-span-2"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleAddTodo()}
-                    disabled={submittingTodo || !newTodoTitle.trim()}
-                    className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50 sm:col-span-1"
-                  >
-                    保存
-                  </button>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <select
+                      value={
+                        activeCategory !== '全部' &&
+                        activeCategory !== ARCHIVE_TAB &&
+                        activeCategory !== ON_HOLD_TAB
+                          ? activeCategory
+                          : newTodoCategory
+                      }
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        setNewTodoCategory(e.target.value)
+                      }
+                      className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs outline-none focus:border-[#2563EB] sm:col-span-3"
+                    >
+                      {categories.map((c: string) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={newTodoSubTag}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setNewTodoSubTag(e.target.value)
+                      }
+                      placeholder="子标签（如 V5.5）"
+                      className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs outline-none focus:border-[#2563EB] sm:col-span-4"
+                    />
+                    <input
+                      type="text"
+                      value={newTodoDue}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setNewTodoDue(e.target.value)
+                      }
+                      placeholder="截止（如 2026-11-28）"
+                      className="h-8 rounded-md border border-[#E2E8F0] px-2.5 text-xs outline-none focus:border-[#2563EB] sm:col-span-3"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAddTodo()}
+                      disabled={submittingTodo || !newTodoTitle.trim()}
+                      className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50 sm:col-span-2"
+                    >
+                      保存
+                    </button>
+                  </div>
                 </div>
               ) : null}
 
@@ -2162,7 +2170,7 @@ export default function RadarPage() {
                                   />
                                   <span
                                     onClick={() => void handleToggleDone(item)}
-                                    className={`min-w-0 flex-1 cursor-pointer text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] transition-colors duration-200 ${
+                                    className={`min-w-0 flex-1 cursor-pointer whitespace-pre-line text-sm font-medium leading-relaxed break-words [overflow-wrap:anywhere] transition-colors duration-200 ${
                                       item.done || isExiting
                                         ? 'text-[#64748B] line-through'
                                         : 'text-[#1E293B]'
@@ -2397,13 +2405,13 @@ export default function RadarPage() {
 
                         {!isStandupItem ? (
                           <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 pl-6 text-xs text-[#64748B] sm:grid-cols-3">
-                            <div className="min-w-0 break-words [overflow-wrap:anywhere]">
+                            <div className="min-w-0 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
                               <span className="font-medium text-[#1E293B]">需准备：</span>
                               {item.prepare
                                 ? renderRichText(item.prepare, { toLingxiUrl, shouldOpenBlank })
                                 : '暂无'}
                             </div>
-                            <div className="min-w-0 break-words [overflow-wrap:anywhere]">
+                            <div className="min-w-0 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
                               <span className="font-medium text-[#1E293B]">需沟通：</span>
                               {item.askWho
                                 ? renderRichText(item.askWho, { toLingxiUrl, shouldOpenBlank })

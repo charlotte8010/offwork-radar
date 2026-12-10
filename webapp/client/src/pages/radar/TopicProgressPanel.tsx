@@ -639,9 +639,15 @@ export default function TopicProgressPanel({
 
   const handleCopyReport = async () => {
     if (filteredTree.length === 0) return;
-    const formatTopicLines = (tp: TopicDto, indent: string, prefixLabel = ''): string[] => {
+    const formatTopicLines = (
+      tp: TopicDto,
+      indent: string,
+      prefixLabel = '',
+      inheritedChildCount = 0,
+    ): string[] => {
       const meta = statusMeta(tp.status);
       const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
+      const totalCount: number = tpTodos.length + inheritedChildCount;
       const lines: string[] = [`${indent}${prefixLabel}[${meta.label}] ${tp.name}`];
       const subIndent = `${indent}  `;
       if (tp.leadOwner) lines.push(`${subIndent}负责人：${tp.leadOwner}`);
@@ -658,10 +664,16 @@ export default function TopicProgressPanel({
         }
       }
       if (tpTodos.length > 0) {
-        lines.push(`${subIndent}剩余待办（${tpTodos.length}）：`);
+        const countLabel =
+          inheritedChildCount > 0
+            ? `直属 ${tpTodos.length}，含子需求共 ${totalCount}`
+            : `${tpTodos.length}`;
+        lines.push(`${subIndent}剩余待办（${countLabel}）：`);
         for (const td of tpTodos) {
           lines.push(`${subIndent}  - ${td.title}${td.dueDate && td.dueDate !== '待定' ? `（截止 ${td.dueDate}）` : ''}`);
         }
+      } else if (inheritedChildCount > 0) {
+        lines.push(`${subIndent}剩余待办：继承自子需求共 ${inheritedChildCount} 项（见下方子需求明细）`);
       } else if (prefixLabel === '') {
         lines.push(`${subIndent}剩余待办：无`);
       }
@@ -669,7 +681,12 @@ export default function TopicProgressPanel({
     };
 
     const blocks: string[] = filteredTree.map((node) => {
-      const lines: string[] = formatTopicLines(node.parent, '');
+      const allChildren: TopicDto[] = childrenByParentId.get(node.parent.id) ?? [];
+      const inheritedChildCount: number = allChildren.reduce(
+        (acc: number, ch: TopicDto) => acc + (activeTodosByTopic.get(ch.id)?.length ?? 0),
+        0,
+      );
+      const lines: string[] = formatTopicLines(node.parent, '', '', inheritedChildCount);
       if (node.children.length > 0) {
         lines.push(`  子需求明细（${node.children.length}）：`);
         for (const child of node.children) {
@@ -709,8 +726,41 @@ export default function TopicProgressPanel({
   };
 
   const renderTopicDetail = (tp: TopicDto, hideHeaderInCard = false) => {
-    const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
-    const tpHoldTodos: RadarItemDto[] = onHoldTodosByTopic.get(tp.id) ?? [];
+    const tpParent: TopicDto | undefined = tp.parentId ? formalTopicById.get(tp.parentId) : undefined;
+    const tpChildren: TopicDto[] = childrenByParentId.get(tp.id) ?? [];
+    const hasChildren: boolean = tpChildren.length > 0;
+    const directTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
+    const inheritedTodoEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto }> = !tpParent
+      ? tpChildren.flatMap((child: TopicDto) =>
+          (activeTodosByTopic.get(child.id) ?? []).map((todo: RadarItemDto) => ({
+            todo,
+            fromChild: child,
+          })),
+        )
+      : [];
+    const tpTodoEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto | null }> = [
+      ...directTodos.map((todo: RadarItemDto) => ({ todo, fromChild: null as TopicDto | null })),
+      ...inheritedTodoEntries,
+    ];
+    const directHoldTodos: RadarItemDto[] = onHoldTodosByTopic.get(tp.id) ?? [];
+    const inheritedHoldEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto }> = !tpParent
+      ? tpChildren.flatMap((child: TopicDto) =>
+          (onHoldTodosByTopic.get(child.id) ?? []).map((todo: RadarItemDto) => ({
+            todo,
+            fromChild: child,
+          })),
+        )
+      : [];
+    const tpHoldEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto | null }> = [
+      ...directHoldTodos.map((todo: RadarItemDto) => ({
+        todo,
+        fromChild: null as TopicDto | null,
+      })),
+      ...inheritedHoldEntries,
+    ];
+    const parentDirectTodos: RadarItemDto[] = tpParent
+      ? activeTodosByTopic.get(tpParent.id) ?? []
+      : [];
     const showHoldTodos: boolean = expandedHoldTodoTopicIds.includes(tp.id);
     const otherFormalTopics: TopicDto[] = formalTopics.filter((x: TopicDto) => x.id !== tp.id);
     const meta = statusMeta(tp.status);
@@ -719,9 +769,6 @@ export default function TopicProgressPanel({
     const isDeletingThis: boolean = deletingTopicId === tp.id;
     const isAddingTodo: boolean = addingTodoForTopicId === tp.id;
     const selectedLinkTodoId: string = linkTodoSelectMap[tp.id] ?? '';
-    const tpParent: TopicDto | undefined = tp.parentId ? formalTopicById.get(tp.parentId) : undefined;
-    const tpChildren: TopicDto[] = childrenByParentId.get(tp.id) ?? [];
-    const hasChildren: boolean = tpChildren.length > 0;
     const adoptableTopics: TopicDto[] = !tpParent
       ? topLevelTopics.filter(
           (x: TopicDto) => x.id !== tp.id && (childrenByParentId.get(x.id)?.length ?? 0) === 0,
@@ -830,15 +877,15 @@ export default function TopicProgressPanel({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-[#475569]">当前阶段摘要</label>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={3}
                     maxLength={1000}
                     value={editTopicSummary}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                       setEditTopicSummary(e.target.value)
                     }
-                    placeholder="一句话描述目前推进到哪一步"
-                    className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                    placeholder="分点描述目前推进到哪一步、关键结论与卡点（支持换行）"
+                    className="w-full resize-y rounded-md border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div className="flex items-center gap-2">
@@ -904,7 +951,7 @@ export default function TopicProgressPanel({
                       </span>
                     </div>
                     {tp.summary ? (
-                      <p className="mt-1.5 min-w-0 text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                      <p className="mt-1.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
                         {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
                       </p>
                     ) : null}
@@ -1155,18 +1202,18 @@ export default function TopicProgressPanel({
                     className="h-7 rounded border border-[#CBD5E1] px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:col-span-5"
                   />
                 </div>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    type="text"
-                    maxLength={300}
+                <div className="space-y-2">
+                  <textarea
+                    rows={2}
+                    maxLength={500}
                     value={childSummary}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                       setChildSummary(e.target.value)
                     }
-                    placeholder="一句话进展或目标（可选）"
-                    className="h-7 flex-1 rounded border border-[#CBD5E1] px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                    placeholder="当前进展或目标（可选，支持换行；用于 AI 扫描时也可填扫描要求）"
+                    className="w-full resize-y rounded border border-[#CBD5E1] px-2.5 py-1.5 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
                   />
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={savingChild || !childName.trim()}
@@ -1281,11 +1328,18 @@ export default function TopicProgressPanel({
         {/* Remaining Todos Section */}
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-xs font-semibold text-[#1E293B]">
-              当前剩余待办 ({tpTodos.length})
-            </h4>
             <div className="flex flex-wrap items-center gap-1.5">
-              {unlinkedActiveTodos.length > 0 ? (
+              <h4 className="text-xs font-semibold text-[#1E293B]">
+                当前剩余待办 ({tpTodoEntries.length})
+              </h4>
+              {inheritedTodoEntries.length > 0 ? (
+                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
+                  含子需求 {inheritedTodoEntries.length} 项
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {parentDirectTodos.length > 0 || unlinkedActiveTodos.length > 0 ? (
                 <div className="inline-flex items-center gap-1">
                   <select
                     value={selectedLinkTodoId}
@@ -1295,14 +1349,35 @@ export default function TopicProgressPanel({
                         [tp.id]: e.target.value,
                       }))
                     }
-                    className="h-7 max-w-[175px] rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB]"
+                    className="h-7 max-w-[230px] rounded-md border border-[#E2E8F0] bg-white px-2 text-[11px] text-[#475569] outline-none focus:border-[#2563EB]"
                   >
                     <option value="">关联现有待办...</option>
-                    {unlinkedActiveTodos.map((td: RadarItemDto) => (
-                      <option key={td.id} value={td.id}>
-                        [{td.category}] {td.title.slice(0, 26)}
-                      </option>
-                    ))}
+                    {tpParent && parentDirectTodos.length > 0 ? (
+                      <optgroup label={`主需求「${tpParent.name}」的待办（关联后主需求仍自动继承）`}>
+                        {parentDirectTodos.map((td: RadarItemDto) => (
+                          <option key={td.id} value={td.id}>
+                            [主需求] {td.title.slice(0, 32)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {unlinkedActiveTodos.length > 0 ? (
+                      tpParent && parentDirectTodos.length > 0 ? (
+                        <optgroup label="未关联事项的待办">
+                          {unlinkedActiveTodos.map((td: RadarItemDto) => (
+                            <option key={td.id} value={td.id}>
+                              [{td.category}] {td.title.slice(0, 30)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ) : (
+                        unlinkedActiveTodos.map((td: RadarItemDto) => (
+                          <option key={td.id} value={td.id}>
+                            [{td.category}] {td.title.slice(0, 30)}
+                          </option>
+                        ))
+                      )
+                    ) : null}
                   </select>
                   {selectedLinkTodoId ? (
                     <button
@@ -1340,49 +1415,54 @@ export default function TopicProgressPanel({
           </div>
 
           {isAddingTodo ? (
-            <div className="mb-2.5 flex flex-col gap-2 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] p-2.5 sm:flex-row">
-              <input
-                type="text"
+            <div className="mb-2.5 space-y-2 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] p-2.5">
+              <textarea
+                rows={2}
                 value={quickTodoTitle}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                   setQuickTodoTitle(e.target.value)
                 }
-                onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                  if (e.key === 'Enter') void handleQuickCreateTodo(tp);
+                onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleQuickCreateTodo(tp);
+                  }
                 }}
-                placeholder="输入关联到此事项的新待办"
-                className="h-7 flex-1 rounded border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                placeholder="输入关联到此事项的新待办（Enter 添加，Shift+Enter 换行）"
+                className="w-full resize-y rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
               />
-              <input
-                type="text"
-                value={quickTodoDue}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setQuickTodoDue(e.target.value)
-                }
-                placeholder="截止（如 12-05）"
-                className="h-7 w-full rounded border border-[#CBD5E1] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:w-28"
-              />
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!quickTodoTitle.trim()}
-                  onClick={() => void handleQuickCreateTodo(tp)}
-                  className="h-7 cursor-pointer rounded bg-[#2563EB] px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-                >
-                  添加
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddingTodoForTopicId('')}
-                  className="h-7 cursor-pointer rounded border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B]"
-                >
-                  取消
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <input
+                  type="text"
+                  value={quickTodoDue}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setQuickTodoDue(e.target.value)
+                  }
+                  placeholder="截止（如 12-05）"
+                  className="h-7 w-full rounded border border-[#CBD5E1] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] sm:w-32"
+                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!quickTodoTitle.trim()}
+                    onClick={() => void handleQuickCreateTodo(tp)}
+                    className="h-7 cursor-pointer rounded bg-[#2563EB] px-2.5 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                  >
+                    添加
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddingTodoForTopicId('')}
+                    className="h-7 cursor-pointer rounded border border-[#E2E8F0] bg-white px-2 text-xs text-[#64748B]"
+                  >
+                    取消
+                  </button>
+                </div>
               </div>
             </div>
           ) : null}
 
-          {tpTodos.length === 0 ? (
+          {tpTodoEntries.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs text-[#64748B]">
               <span>该事项下暂无剩余待办。</span>
               {tp.status !== 'done' ? (
@@ -1397,7 +1477,7 @@ export default function TopicProgressPanel({
             </div>
           ) : (
             <ul className="divide-y divide-[#F1F5F9] rounded-lg border border-[#E2E8F0] bg-white">
-              {tpTodos.map((td: RadarItemDto) => {
+              {tpTodoEntries.map(({ todo: td, fromChild }) => {
                 const srcUrl: string = toLingxiUrl(td.sourceUrl);
                 return (
                   <li key={td.id} className="flex items-start gap-2.5 px-3 py-2 text-xs">
@@ -1409,12 +1489,52 @@ export default function TopicProgressPanel({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium leading-snug text-[#1E293B]">{td.title}</span>
-                        <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#64748B]">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                          {fromChild ? (
+                            <button
+                              type="button"
+                              title={`继承自子需求「${fromChild.name}」，点击查看子需求`}
+                              onClick={() => {
+                                setCollapsedParents((prev: Record<string, boolean>) => ({
+                                  ...prev,
+                                  [tp.id]: false,
+                                }));
+                                onSelectTopicId(fromChild.id);
+                              }}
+                              className="shrink-0 cursor-pointer rounded border border-[#C7D2FE] bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                            >
+                              {fromChild.name}
+                            </button>
+                          ) : null}
+                          <span className="whitespace-pre-line font-medium leading-snug text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                            {td.title}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
                           {td.dueDate && td.dueDate !== '待定' ? (
                             <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 tabular-nums">
                               截止 {td.dueDate}
                             </span>
+                          ) : null}
+                          {!fromChild && !tpParent && hasChildren ? (
+                            <select
+                              aria-label="归入子需求"
+                              value=""
+                              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                                const childId = e.target.value;
+                                if (childId) {
+                                  void onAssignTodoTopic(td.id, childId);
+                                }
+                              }}
+                              className="h-5 max-w-[110px] cursor-pointer rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1 text-[10px] text-[#475569] outline-none hover:border-[#2563EB] focus:border-[#2563EB]"
+                            >
+                              <option value="">归入子需求...</option>
+                              {tpChildren.map((ch: TopicDto) => (
+                                <option key={ch.id} value={ch.id}>
+                                  {ch.name}
+                                </option>
+                              ))}
+                            </select>
                           ) : null}
                           {srcUrl ? (
                             <a
@@ -1441,18 +1561,31 @@ export default function TopicProgressPanel({
                           >
                             挂起
                           </button>
-                          <button
-                            type="button"
-                            title="从本事项解绑"
-                            onClick={() => void onAssignTodoTopic(td.id, null)}
-                            className="cursor-pointer text-[#94A3B8] hover:text-[#DC2626]"
-                          >
-                            解绑
-                          </button>
+                          {fromChild ? (
+                            <button
+                              type="button"
+                              title={`从子需求「${fromChild.name}」移回主需求直属`}
+                              onClick={() => void onAssignTodoTopic(td.id, tp.id)}
+                              className="cursor-pointer text-[#64748B] hover:text-[#2563EB]"
+                            >
+                              移回主需求
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              title="从本事项解绑"
+                              onClick={() => void onAssignTodoTopic(td.id, null)}
+                              className="cursor-pointer text-[#94A3B8] hover:text-[#DC2626]"
+                            >
+                              解绑
+                            </button>
+                          )}
                         </div>
                       </div>
                       {td.askWho && td.askWho !== '暂无需追问' ? (
-                        <div className="mt-0.5 text-[11px] text-[#64748B]">需确认：{td.askWho}</div>
+                        <div className="mt-0.5 whitespace-pre-line text-[11px] text-[#64748B]">
+                          需确认：{td.askWho}
+                        </div>
                       ) : null}
                     </div>
                   </li>
@@ -1461,7 +1594,7 @@ export default function TopicProgressPanel({
             </ul>
           )}
 
-          {tpHoldTodos.length > 0 ? (
+          {tpHoldEntries.length > 0 ? (
             <div className="mt-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB]/60 px-3 py-2 text-xs">
               <button
                 type="button"
@@ -1470,18 +1603,25 @@ export default function TopicProgressPanel({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <PauseCircle className="h-3.5 w-3.5" />
-                  另有 {tpHoldTodos.length} 项已挂起待办（暂不处理）
+                  另有 {tpHoldEntries.length} 项已挂起待办（暂不处理）
                 </span>
                 <span>{showHoldTodos ? '收起' : '查看'}</span>
               </button>
               {showHoldTodos ? (
                 <ul className="mt-2 space-y-1.5 border-t border-[#FDE68A]/70 pt-2">
-                  {tpHoldTodos.map((ht: RadarItemDto) => (
+                  {tpHoldEntries.map(({ todo: ht, fromChild }) => (
                     <li
                       key={ht.id}
                       className="flex items-center justify-between gap-2 text-[11px] text-[#78350F]"
                     >
-                      <span className="truncate">{ht.title}</span>
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        {fromChild ? (
+                          <span className="shrink-0 rounded border border-[#FDE68A] bg-white px-1 py-0.5 text-[10px] font-medium text-[#B45309]">
+                            {fromChild.name}
+                          </span>
+                        ) : null}
+                        <span className="truncate">{ht.title}</span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => void onToggleHoldTodo(ht)}
@@ -1504,42 +1644,48 @@ export default function TopicProgressPanel({
           </h4>
 
           {/* Quick Append Log */}
-          <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
+          <div className="mb-3 space-y-2">
+            <textarea
+              rows={2}
               value={logTextMap[tp.id] ?? ''}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                 setLogTextMap((prev: Record<string, string>) => ({
                   ...prev,
                   [tp.id]: e.target.value,
                 }))
               }
-              onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                if (e.key === 'Enter') void handleAddLog(tp.id);
-              }}
-              placeholder="补记一条今日最新进展，回车保存..."
-              className="h-8 flex-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs text-[#1E293B] outline-none placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:bg-white"
-            />
-            <div className="flex items-center gap-1.5">
-              <input
-                type="date"
-                value={logDateMap[tp.id] || todayStr}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setLogDateMap((prev: Record<string, string>) => ({
-                    ...prev,
-                    [tp.id]: e.target.value,
-                  }))
+              onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleAddLog(tp.id);
                 }
-                className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] outline-none focus:border-[#2563EB]"
-              />
-              <button
-                type="button"
-                disabled={submittingLogTopicId === tp.id || !(logTextMap[tp.id] ?? '').trim()}
-                onClick={() => void handleAddLog(tp.id)}
-                className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-              >
-                记录
-              </button>
+              }}
+              placeholder="补记一条今日最新进展（Enter 保存，Shift+Enter 换行）..."
+              className="w-full resize-y rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs leading-relaxed text-[#1E293B] outline-none placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:bg-white"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[#94A3B8]">Enter 保存 · Shift+Enter 换行</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={logDateMap[tp.id] || todayStr}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setLogDateMap((prev: Record<string, string>) => ({
+                      ...prev,
+                      [tp.id]: e.target.value,
+                    }))
+                  }
+                  className="h-8 rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#475569] outline-none focus:border-[#2563EB]"
+                />
+                <button
+                  type="button"
+                  disabled={submittingLogTopicId === tp.id || !(logTextMap[tp.id] ?? '').trim()}
+                  onClick={() => void handleAddLog(tp.id)}
+                  className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-3 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                >
+                  记录
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1572,9 +1718,9 @@ export default function TopicProgressPanel({
                         return (
                           <li
                             key={lg.id}
-                            className="space-y-2 rounded-md border border-[#2563EB] bg-[#F8FAFC] p-2.5 text-xs"
+                            className="space-y-2 rounded-md border border-[#2563EB] bg-[#F8FAFC] p-3 text-xs"
                           >
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <input
                                 type="date"
                                 value={editLogDate}
@@ -1583,30 +1729,37 @@ export default function TopicProgressPanel({
                                 }
                                 className="h-7 rounded border border-[#CBD5E1] bg-white px-2 text-xs text-[#1E293B]"
                               />
-                              <input
-                                type="text"
-                                value={editLogContent}
-                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                  setEditLogContent(e.target.value)
-                                }
-                                onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                                  if (e.key === 'Enter') void handleSaveLogEdit(lg.id);
-                                }}
-                                className="h-7 flex-1 rounded border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
-                              />
+                              <span className="text-[11px] text-[#94A3B8]">
+                                Enter 保存 · Shift+Enter 换行
+                              </span>
                             </div>
+                            <textarea
+                              rows={4}
+                              value={editLogContent}
+                              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                                setEditLogContent(e.target.value)
+                              }
+                              onKeyDown={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                  e.preventDefault();
+                                  void handleSaveLogEdit(lg.id);
+                                }
+                              }}
+                              placeholder="填写进展详情，支持多行分段与列表"
+                              className="w-full resize-y rounded-md border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
+                            />
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => void handleSaveLogEdit(lg.id)}
-                                className="cursor-pointer rounded bg-[#2563EB] px-2.5 py-1 text-[11px] font-medium text-white"
+                                className="cursor-pointer rounded bg-[#2563EB] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#1D4ED8]"
                               >
                                 保存
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingLogId('')}
-                                className="cursor-pointer rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] text-[#64748B]"
+                                className="cursor-pointer rounded border border-[#E2E8F0] bg-white px-3 py-1 text-[11px] text-[#64748B] hover:text-[#1E293B]"
                               >
                                 取消
                               </button>
@@ -1627,7 +1780,7 @@ export default function TopicProgressPanel({
                               >
                                 {srcMeta.label}
                               </span>
-                              <span>
+                              <span className="whitespace-pre-line">
                                 {renderRichText(lg.content, { toLingxiUrl, shouldOpenBlank })}
                               </span>
                             </div>
@@ -1889,51 +2042,59 @@ export default function TopicProgressPanel({
               pendingRef={newContactPendingRef}
             />
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
-              value={newSummary}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNewSummary(e.target.value)}
-              placeholder="当前阶段摘要（可选，如 资质材料已提交，等待审核生效）"
-              className="h-8 flex-1 rounded-md border border-[#E2E8F0] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
-            />
-            <input
-              type="text"
-              value={newScanPrompt}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNewScanPrompt(e.target.value)}
-              placeholder="AI 扫描要求（选填，如 重点抓排期与卡点、排除打包群）"
-              className="h-8 flex-1 rounded-md border border-[#E2E8F0] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={!newName.trim()}
-                onClick={() => {
-                  const pTopic = newParentId ? formalTopicById.get(newParentId) : undefined;
-                  setAiScanDraft({
-                    topicId: null,
-                    name: newName.trim(),
-                    category: newCategory || '版本迭代',
-                    parentId: newParentId || null,
-                    parentName: pTopic?.name || '',
-                    scanPrompt: newScanPrompt.trim(),
-                    autoStart: true,
-                  });
-                }}
-                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE] disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                AI 扫描并预览
-              </button>
-              <button
-                type="button"
-                disabled={creatingTopic || !newName.trim()}
-                onClick={() => void handleCreateTopic()}
-                className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
-              >
-                {creatingTopic ? '保存中...' : '保存事项'}
-              </button>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-medium text-[#475569]">当前阶段摘要（可选）</label>
+              <textarea
+                rows={2}
+                maxLength={1000}
+                value={newSummary}
+                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setNewSummary(e.target.value)}
+                placeholder="分点描述目前阶段或结论（如 资质材料已提交，等待审核生效）"
+                className="w-full resize-y rounded-md border border-[#E2E8F0] px-2.5 py-1.5 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
+              />
             </div>
+            <div>
+              <label className="mb-1 block font-medium text-[#475569]">AI 扫描要求（选填）</label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={newScanPrompt}
+                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setNewScanPrompt(e.target.value)}
+                placeholder="如 重点抓排期与卡点、排除打包群和无关需求"
+                className="w-full resize-y rounded-md border border-[#E2E8F0] px-2.5 py-1.5 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={!newName.trim()}
+              onClick={() => {
+                const pTopic = newParentId ? formalTopicById.get(newParentId) : undefined;
+                setAiScanDraft({
+                  topicId: null,
+                  name: newName.trim(),
+                  category: newCategory || '版本迭代',
+                  parentId: newParentId || null,
+                  parentName: pTopic?.name || '',
+                  scanPrompt: newScanPrompt.trim(),
+                  autoStart: true,
+                });
+              }}
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-medium text-[#2563EB] hover:bg-[#DBEAFE] disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI 扫描并预览
+            </button>
+            <button
+              type="button"
+              disabled={creatingTopic || !newName.trim()}
+              onClick={() => void handleCreateTopic()}
+              className="h-8 cursor-pointer rounded-md bg-[#2563EB] px-4 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+            >
+              {creatingTopic ? '保存中...' : '保存事项'}
+            </button>
           </div>
         </div>
       ) : null}
@@ -2123,7 +2284,23 @@ export default function TopicProgressPanel({
 
             const renderCardItem = (cardTp: TopicDto, isChildCard = false) => {
               const cardExpanded: boolean = expandedCardIds.includes(cardTp.id);
-              const cardTodos: RadarItemDto[] = activeTodosByTopic.get(cardTp.id) ?? [];
+              const cardDirectTodos: RadarItemDto[] = activeTodosByTopic.get(cardTp.id) ?? [];
+              const cardInheritedTodos: Array<{ todo: RadarItemDto; fromChild: TopicDto }> =
+                !isChildCard
+                  ? (childrenByParentId.get(cardTp.id) ?? []).flatMap((ch: TopicDto) =>
+                      (activeTodosByTopic.get(ch.id) ?? []).map((todo: RadarItemDto) => ({
+                        todo,
+                        fromChild: ch,
+                      })),
+                    )
+                  : [];
+              const cardTodoEntries: Array<{ todo: RadarItemDto; fromChild: TopicDto | null }> = [
+                ...cardDirectTodos.map((todo: RadarItemDto) => ({
+                  todo,
+                  fromChild: null as TopicDto | null,
+                })),
+                ...cardInheritedTodos,
+              ];
               const cardMeta = statusMeta(cardTp.status);
               return (
                 <div
@@ -2166,7 +2343,7 @@ export default function TopicProgressPanel({
                             </span>
                           ) : null}
                           <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                            剩 {cardTodos.length} 项待办
+                            剩 {cardTodoEntries.length} 项待办
                           </span>
                           <span className="text-[11px] text-[#64748B] tabular-nums">
                             更新 {formatShortDate(cardTp.lastActivityDate)}
@@ -2190,7 +2367,9 @@ export default function TopicProgressPanel({
                           </div>
                         ) : null}
                         {cardTp.summary ? (
-                          <p className="mt-1 text-xs text-[#475569]">{cardTp.summary}</p>
+                          <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#475569]">
+                            {cardTp.summary}
+                          </p>
                         ) : null}
                       </div>
                     </button>
@@ -2260,8 +2439,8 @@ export default function TopicProgressPanel({
                       </div>
                       <div className="space-y-1">
                         <div className="text-[11px] font-medium text-[#64748B]">剩余待办</div>
-                        {cardTodos.length > 0 ? (
-                          cardTodos.slice(0, 2).map((td: RadarItemDto) => (
+                        {cardTodoEntries.length > 0 ? (
+                          cardTodoEntries.slice(0, 3).map(({ todo: td, fromChild }) => (
                             <div
                               key={td.id}
                               className="flex items-center gap-1.5 truncate text-[#334155]"
@@ -2272,6 +2451,11 @@ export default function TopicProgressPanel({
                                 onClick={() => void onToggleTodo(td)}
                                 className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border border-[#CBD5E1] hover:border-[#2563EB]"
                               />
+                              {fromChild ? (
+                                <span className="shrink-0 rounded bg-[#EEF2FF] px-1 py-0.5 text-[10px] font-medium text-[#4338CA]">
+                                  {fromChild.name}
+                                </span>
+                              ) : null}
                               <span className="truncate">{td.title}</span>
                             </div>
                           ))

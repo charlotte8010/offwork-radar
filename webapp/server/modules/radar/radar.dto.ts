@@ -111,12 +111,12 @@ export class CreateRadarItemDto implements CreateRadarItemRequest {
 
   @IsOptional()
   @IsString()
-  @MaxLength(300)
+  @MaxLength(1000)
   prepare?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(200)
+  @MaxLength(500)
   askWho?: string;
 
   @IsOptional()
@@ -170,12 +170,12 @@ export class UpdateRadarItemDto implements UpdateRadarItemRequest {
 
   @IsOptional()
   @IsString()
-  @MaxLength(300)
+  @MaxLength(1000)
   prepare?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(200)
+  @MaxLength(500)
   askWho?: string;
 
   @IsOptional()
@@ -217,11 +217,11 @@ export class RestoreRadarItemDto implements RestoreRadarItemRequest {
   dueDate!: string;
 
   @IsString()
-  @MaxLength(300)
+  @MaxLength(1000)
   prepare!: string;
 
   @IsString()
-  @MaxLength(200)
+  @MaxLength(500)
   askWho!: string;
 
   @Type(() => Boolean)

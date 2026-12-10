@@ -2403,8 +2403,9 @@ export class RadarService {
       };
       const llmPrompt =
         '你是工作看板整理助手。请根据目标事项标题 topic_name 和用户扫描要求 scan_prompt，从已有待办列表 todos 中挑出真正属于该具体事项的待办，禁止使用任何 Emoji。\n' +
-        '严格相关性：如果存在 parent_name（例如父版本是「塔塔 V5.7」、当前子需求是「咨询师派单」），必须只挑选与当前具体子需求 topic_name 直接相关的待办，严禁把同版本下的其他无关需求待办混进来。\n' +
-        '仅输出合法 JSON：{"suggested_summary":"一句话概括待办现状","suggested_status":"active|blocked|on_hold|done","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
+        '严格相关性：如果存在 parent_name（例如父版本是「产品 V5.7」、当前子需求是「咨询师派单」），必须只挑选与当前具体子需求 topic_name 直接相关的待办，严禁把同版本下的其他无关需求待办混进来。\n' +
+        '可读性排版规范：suggested_summary 禁止写成一大坨长段，包含多个要点时必须使用短句子，并用 \\n 换行配合「- 要点」列表分段呈现（每行 25-35 字内）。\n' +
+        '仅输出合法 JSON：{"suggested_summary":"简短句子或分段列表概括待办现状","suggested_status":"active|blocked|on_hold|done","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
         (rerollCount > 0
           ? `这是第 ${rerollCount} 次重新提炼（重 Roll），请换更贴合用户要求的角度筛选。\n`
           : '') +

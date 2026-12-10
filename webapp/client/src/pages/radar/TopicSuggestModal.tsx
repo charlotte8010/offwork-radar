@@ -328,7 +328,7 @@ export default function TopicSuggestModal({
                         ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-6">
                       <label className="mb-1 block font-medium text-[#475569]">负责人</label>
                       <input
                         type="text"
@@ -341,19 +341,20 @@ export default function TopicSuggestModal({
                         className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
                       />
                     </div>
-                    <div className="sm:col-span-5">
-                      <label className="mb-1 block font-medium text-[#475569]">阶段摘要</label>
-                      <input
-                        type="text"
-                        maxLength={300}
-                        value={draft.summary}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          updateDraft(st.id, { summary: e.target.value })
-                        }
-                        placeholder="补充一句话当前进展"
-                        className="h-8 w-full rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
-                      />
-                    </div>
+                  </div>
+
+                  <div className="mt-2.5">
+                    <label className="mb-1 block font-medium text-[#475569]">阶段摘要</label>
+                    <textarea
+                      rows={2}
+                      maxLength={1000}
+                      value={draft.summary}
+                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                        updateDraft(st.id, { summary: e.target.value })
+                      }
+                      placeholder="分点描述当前进展与结论（支持换行）"
+                      className="w-full resize-y rounded-md border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB]"
+                    />
                   </div>
 
                   <div className="mt-2.5">

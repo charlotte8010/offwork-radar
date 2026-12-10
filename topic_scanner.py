@@ -625,19 +625,20 @@ def _build_topic_scan_prompt(
         "严格要求：\n"
         "1. 绝对禁止输出任何 Emoji 表情符号，全部使用纯中文和标准标点。\n"
         "2. 仅输出合法 JSON，不要包含 Markdown 代码块或多余文字。\n"
-        "3. 用户填写的 scan_prompt（扫描要求）优先级最高：若指定了关注重点、角色或排除项，必须严格遵守；无关噪声（纯打包播报、其他无关需求闲聊）不要混入。若存在 parent_name（例如父事项是版本「塔塔 V5.7」、当前事项是具体子需求「咨询师派单」），必须只保留与当前具体子需求 topic_name 直接相关的飞书讨论和待办，严禁把同版本下的其他无关需求（如审核、表单、星盘、投放等）混入。\n"
-        "4. proposed_logs 按日期提炼有价值的进展或结论（每条内容 1-2 句说清推进/卡点/结论），尽量带上命中的 source_label 和 source_url；若 existing_topic_logs 中已记录完全相同的进展，请勿重复。\n"
+        "3. 用户填写的 scan_prompt（扫描要求）优先级最高：若指定了关注重点、角色或排除项，必须严格遵守；无关噪声（纯打包播报、其他无关需求闲聊）不要混入。若存在 parent_name（例如父事项是版本「产品 V5.7」、当前事项是具体子需求「咨询师派单」），必须只保留与当前具体子需求 topic_name 直接相关的飞书讨论和待办，严禁把同版本下的其他无关需求（如审核、表单、星盘、投放等）混入。\n"
+        "4. proposed_logs 按日期提炼有价值的进展或结论，尽量带上命中的 source_label 和 source_url；若 existing_topic_logs 中已记录完全相同的进展，请勿重复。\n"
         "5. matched_todos 必须且只能从输入 board_todos 的 todo_id 中挑选确实与本事项（或 scan_prompt）相关的待办，禁止捏造 todo_id。\n"
         "6. new_todos 仅提取飞书中明确需要本人后续跟进、且在 board_todos 中尚未存在的动作（若已当场聊完闭环则不要生成待办）。\n"
+        "7. 可读性排版规范（必须严格遵守）：拒绝一大坨不分行的长段文字！在 suggested_summary、proposed_logs[].content 以及 new_todos[].prepare 中，只要包含 2 个以上要点或“结论 + 卡点/下一步”，必须使用简短句子，并用 \\n 换行分段搭配「- 要点」列表展示（每行尽量控制在 25-35 字内，小节之间可空一行 \\n\\n）。例如：\"已完成方案对齐：\\n- 派单权重按能力模型动态调整\\n- 后台新增开关控制\\n\\n待确认：\\n- 研发排期与提测时间\"。\n"
         + reroll_note
-        + "7. 返回 JSON 结构：\n"
-        '{"suggested_summary":"一句话概括当前整体阶段与关键卡点",'
+        + "8. 返回 JSON 结构：\n"
+        '{"suggested_summary":"用简短句子或分段列表概括当前整体阶段与关键卡点",'
         '"suggested_status":"active|blocked|on_hold|done",'
         '"suggested_lead_owner":"主要负责人姓名（无则空）",'
         '"suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],'
-        '"proposed_logs":[{"log_date":"YYYY-MM-DD","content":"进展描述","source_label":"群/私聊名","source_url":""}],'
+        '"proposed_logs":[{"log_date":"YYYY-MM-DD","content":"多分段换行+短句列表描述当日进展与结论","source_label":"群/私聊名","source_url":""}],'
         '"matched_todos":[{"todo_id":"来自board_todos","reason":"关联原因"}],'
-        '"new_todos":[{"title":"待办标题","category":"版本迭代","sub_tag":"短标签","priority":"high|medium|low","due_date":"YYYY-MM-DD或待定","prepare":"需准备","ask_who":"需沟通","source_label":"","source_url":""}]}\n\n'
+        '"new_todos":[{"title":"待办标题","category":"版本迭代","sub_tag":"短标签","priority":"high|medium|low","due_date":"YYYY-MM-DD或待定","prepare":"短句或分点列表","ask_who":"需沟通","source_label":"","source_url":""}]}\n\n'
         f"输入数据：\n{json.dumps(payload, ensure_ascii=False)}"
     )
 

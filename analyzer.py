@@ -177,11 +177,14 @@ def resolve_openai_compatible_config(cfg: dict[str, Any] | None) -> dict[str, An
 
 
 def strip_emoji(text: str) -> str:
-    """Remove all emoji characters to guarantee a strict zero-emoji output."""
+    """Remove all emoji characters while preserving line breaks and bullet lists."""
     if not text:
         return ""
     cleaned = EMOJI_PATTERN.sub("", str(text))
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in cleaned.split("\n")]
+    result = "\n".join(lines).strip()
+    return re.sub(r"\n{3,}", "\n\n", result)
 
 
 def _make_id(prefix: str, text: str) -> str:
@@ -829,11 +832,14 @@ def _build_llm_prompt(
         "   - 务必保留旁观群聊中的线上 Bug 排查、异常告警、功能故障/闪退分析与渠道审核拒审阻塞问题，以及产品版本上线/全量进度同步和与 existing_topics（当前在跟事项）相关的实质进展。\n"
         "6. standup 数组置顶明天早会要说的内容：优先拆分 manual_standup_note 和 self_memo_messages 中明确带“早会/明天早会”的条目；再补充 2-4 条今日重要进展或明日需协调重点。kind 只能是：个人备忘、需协调、明日重点、今日进展。\n"
         "7. todos 数组仅提取真正需要本人后续跟进的工作事项（严禁把已当场聊完闭环的对话、纯生活闲聊、无实质动作的碎句或仅有 [图片消息] 但上下文无未完待办动作的聊天写入 todos）；category 优先归入 preferred_categories（如 版本迭代、长期规划、渠道与审核、数据复盘、日常协作）；sub_tag 给出精准短标签；due_date 换算成 YYYY-MM-DD 或节点词（无则“待定”）；prepare 写前置动作，ask_who 写需找谁确认什么（无则“暂无需追问”）。\n"
-        "8. 事项进度归集：existing_topics 是用户长期跟进的专项清单。若 todo 明确属于某个专项，填入 topic_key 或 topic_name；topic_updates 数组提取各专项新进展（命中填 topic_key 且 is_new_topic=false；仅当出现明确跨多日持续推进的新大专项时设 is_new_topic=true，禁止把一次性琐事拆成新专项）。若已有事项存在父事项与子需求（带有 parent / path 字段，如「塔塔 V5.7 / 派单优化」），当对话讨论某个具体子需求时，必须优先匹配并填入该具体子需求的 topic_key 和 topic_name，不要笼统归到父版本事项；只有讨论整体发版/公共排期或尚未建立对应子需求时，才归到父事项。\n"
-        "9. JSON 格式必须为：\n"
+        "8. 事项进度归集：existing_topics 是用户长期跟进的专项清单。若 todo 明确属于某个专项，填入 topic_key 或 topic_name；topic_updates 数组提取各专项新进展（命中填 topic_key 且 is_new_topic=false；仅当出现明确跨多日持续推进的新大专项时设 is_new_topic=true，禁止把一次性琐事拆成新专项）。若已有事项存在父事项与子需求（带有 parent / path 字段，如「产品 V5.7 / 派单优化」），当对话讨论某个具体子需求时，必须优先匹配并填入该具体子需求的 topic_key 和 topic_name，不要笼统归到父版本事项；只有讨论整体发版/公共排期或尚未建立对应子需求时，才归到父事项。\n"
+        "9. 可读性排版规范（必须严格遵守）：\n"
+        "   - 拒绝一大坨不分行的长段落！在 topic_updates 的 progress、summary 以及 todos 的 prepare 中，凡是包含 2 个及以上要点、多个子需求、或“进展 + 卡点/下一步”的，必须使用短句子，并用换行符 \\n 分段配合「- 要点」无序列表分行展示（每行尽量不超过 25-35 字）；\n"
+        "   - 例如进展写法：\"已对齐 5.7 范围：\\n- 纳入：咨询师派单、服务时长修改\\n- 待定：评价维度调整\\n\\n卡点：需先和研发确认接口排期\"；单条简单结论也保持精炼短句。\n"
+        "10. JSON 格式必须为：\n"
         '{"standup":[{"kind":"个人备忘","text":"...","source_label":"...","source_url":"...","merge_into_key":""}],'
         '"todos":[{"title":"...","category":"...","sub_tag":"...","priority":"high|medium|low","due_date":"...","prepare":"...","ask_who":"...","is_self_promise":false,"source_label":"...","source_url":"...","merge_into_key":"","topic_key":"","topic_name":""}],'
-        '"topic_updates":[{"topic_key":"","topic_name":"...","is_new_topic":false,"category":"...","summary":"一句话当前阶段","owners":"相关人","log_date":"YYYY-MM-DD","progress":"具体进展描述","source_label":"...","source_url":"..."}]}\n\n'
+        '"topic_updates":[{"topic_key":"","topic_name":"...","is_new_topic":false,"category":"...","summary":"简明短句或分段列表概括当前阶段","owners":"相关人","log_date":"YYYY-MM-DD","progress":"多分段短句+列表描述具体进展","source_label":"...","source_url":"..."}]}\n\n'
         f"输入数据：\n{json.dumps(payload, ensure_ascii=False)}"
     )
 

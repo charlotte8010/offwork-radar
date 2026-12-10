@@ -241,7 +241,7 @@ export default function EditRadarItemModal({
                     setTitle(e.target.value)
                   }
                   placeholder="输入早会同步内容"
-                  className="w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
+                  className="w-full resize-y rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
                 />
               </div>
             </>
@@ -263,7 +263,7 @@ export default function EditRadarItemModal({
                     setTitle(e.target.value)
                   }
                   placeholder="输入待办计划标题"
-                  className="w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
+                  className="w-full resize-y rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
                 />
               </div>
 
@@ -449,16 +449,16 @@ export default function EditRadarItemModal({
                   >
                     需准备
                   </label>
-                  <input
+                  <textarea
                     id="edit-todo-prepare"
-                    type="text"
-                    maxLength={300}
+                    rows={3}
+                    maxLength={1000}
                     value={prepare}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                       setPrepare(e.target.value)
                     }
-                    placeholder="暂无"
-                    className="h-8 w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
+                    placeholder="暂无（支持多行分点）"
+                    className="w-full resize-y rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
                   />
                 </div>
 
@@ -469,16 +469,16 @@ export default function EditRadarItemModal({
                   >
                     需沟通
                   </label>
-                  <input
+                  <textarea
                     id="edit-todo-ask"
-                    type="text"
-                    maxLength={200}
+                    rows={3}
+                    maxLength={500}
                     value={askWho}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                       setAskWho(e.target.value)
                     }
-                    placeholder="暂无需追问"
-                    className="h-8 w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
+                    placeholder="暂无需追问（支持多行分点）"
+                    className="w-full resize-y rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 text-xs leading-relaxed text-[#1E293B] outline-none focus:border-[#2563EB] focus:bg-white"
                   />
                 </div>
               </div>
