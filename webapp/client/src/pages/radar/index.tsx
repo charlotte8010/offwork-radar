@@ -323,6 +323,25 @@ export default function RadarPage() {
     }
   }, []);
 
+  const refreshBoardSilently = useCallback(async () => {
+    try {
+      const data: BoardResponse = await radarApi.fetchBoard();
+      let nextMaxIdx =
+        pinnedOrderRef.current.size > 0
+          ? Math.max(...Array.from(pinnedOrderRef.current.values())) + 1
+          : 0;
+      for (const it of [...data.standup, ...data.todos]) {
+        if (it.pinned && !pinnedOrderRef.current.has(it.id)) {
+          pinnedOrderRef.current.set(it.id, nextMaxIdx);
+          nextMaxIdx += 1;
+        }
+      }
+      setBoard(data);
+    } catch (error) {
+      logger.warn('静默刷新看板数据失败', error);
+    }
+  }, []);
+
   useEffect(() => {
     void loadBoard(false);
     radarApi
@@ -1229,8 +1248,29 @@ export default function RadarPage() {
   const coreGroups: CoreGroupInfo[] = board?.meta.coreGroups ?? [];
 
   const handleAssignTodoTopic = async (todoId: string, topicId: string | null) => {
-    await radarApi.updateRadarItem(todoId, { topicId });
-    await loadBoard(true);
+    const prevTopicId = board?.todos.find((x: RadarItemDto) => x.id === todoId)?.topicId ?? null;
+    setBoard((prev: BoardResponse | null) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        todos: prev.todos.map((x: RadarItemDto) => (x.id === todoId ? { ...x, topicId } : x)),
+      };
+    });
+    try {
+      await radarApi.updateRadarItem(todoId, { topicId });
+    } catch (error) {
+      logger.error('关联待办事项失败', error);
+      setBoard((prev: BoardResponse | null) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          todos: prev.todos.map((x: RadarItemDto) =>
+            x.id === todoId ? { ...x, topicId: prevTopicId } : x,
+          ),
+        };
+      });
+      toast.error('网络或云端服务波动，待办关联未保存，已恢复原归属');
+    }
   };
 
   const handleConfirmSuggestedTopic = async (
@@ -1513,7 +1553,7 @@ export default function RadarPage() {
             categories={categories}
             selectedTopicId={selectedTopicId}
             onSelectTopicId={setSelectedTopicId}
-            onBoardRefresh={() => loadBoard(true)}
+            onBoardRefresh={refreshBoardSilently}
             onToggleTodo={handleToggleDone}
             onToggleHoldTodo={handleToggleHold}
             onEditTodo={(item: RadarItemDto) => setEditingItem(item)}

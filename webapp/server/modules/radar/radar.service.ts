@@ -585,7 +585,7 @@ export class RadarService {
     const topicRows: RadarTopicRow[] = await this.db
       .select()
       .from(radarTopic)
-      .orderBy(desc(radarTopic.lastActivityDate), desc(radarTopic.updatedAt))
+      .orderBy(desc(radarTopic.lastActivityDate), desc(radarTopic.createdAt), asc(radarTopic.id))
       .limit(200);
 
     const rawTopicParents = await this.getTopicParentsStore();
@@ -624,7 +624,10 @@ export class RadarService {
         if (a.lastActivityDate !== b.lastActivityDate) {
           return b.lastActivityDate.localeCompare(a.lastActivityDate);
         }
-        return b.updatedAt.localeCompare(a.updatedAt);
+        if (a.createdAt !== b.createdAt) {
+          return b.createdAt.localeCompare(a.createdAt);
+        }
+        return a.id.localeCompare(b.id);
       });
 
     return {

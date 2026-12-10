@@ -353,6 +353,7 @@ export default function TopicProgressPanel({
 
   const prevSelectedIdRef = useRef<string>('');
   const prevExternalIdRef = useRef<string>(selectedTopicId);
+  const mobileListScrollYRef = useRef<number>(0);
 
   // Open detail automatically on mobile only when selectedTopicId is changed externally (e.g. from Todo/Search jump)
   useEffect(() => {
@@ -364,6 +365,10 @@ export default function TopicProgressPanel({
 
   const openMobileTopicDetail = (topicId: string) => {
     prevExternalIdRef.current = topicId;
+    const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+    if (isNarrowViewport && mobileView === 'list') {
+      mobileListScrollYRef.current = window.scrollY;
+    }
     const tp = formalTopicById.get(topicId);
     if (tp?.parentId && collapsedParents[tp.parentId]) {
       setCollapsedParents((prev: Record<string, boolean>) => ({
@@ -373,21 +378,28 @@ export default function TopicProgressPanel({
     }
     onSelectTopicId(topicId);
     setMobileView('detail');
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (isNarrowViewport) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
 
   const handleMobileBack = () => {
+    const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
     const currentParentId = activeSplitTopic?.parentId;
     if (currentParentId && formalTopicById.has(currentParentId)) {
       prevExternalIdRef.current = currentParentId;
       onSelectTopicId(currentParentId);
+      if (isNarrowViewport) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
     } else {
       setMobileView('list');
-    }
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (isNarrowViewport) {
+        const savedY = mobileListScrollYRef.current;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: savedY, behavior: 'auto' });
+        });
+      }
     }
   };
 
@@ -418,6 +430,7 @@ export default function TopicProgressPanel({
 
     if (filteredTopics.length > 0) {
       prevSelectedIdRef.current = filteredTopics[0].id;
+      prevExternalIdRef.current = filteredTopics[0].id;
       onSelectTopicId(filteredTopics[0].id);
     }
   }, [filteredTopics, formalTopics, formalTopicById, selectedTopicId, collapsedParents, onSelectTopicId]);
@@ -2470,7 +2483,10 @@ export default function TopicProgressPanel({
                     return (
                       <div key={tp.id}>
                         <div
-                          onClick={() => onSelectTopicId(tp.id)}
+                          onClick={() => {
+                            prevExternalIdRef.current = tp.id;
+                            onSelectTopicId(tp.id);
+                          }}
                           className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
                             tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
                           } ${
@@ -2562,7 +2578,10 @@ export default function TopicProgressPanel({
                               return (
                                 <div
                                   key={child.id}
-                                  onClick={() => onSelectTopicId(child.id)}
+                                  onClick={() => {
+                                    prevExternalIdRef.current = child.id;
+                                    onSelectTopicId(child.id);
+                                  }}
                                   className={`w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
                                     child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
                                   } ${
