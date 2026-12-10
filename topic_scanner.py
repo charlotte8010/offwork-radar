@@ -59,61 +59,15 @@ _STOPWORDS = {
     "明天",
 }
 
-_GENERIC_PREFIXES = (
-    "塔塔",
-    "心予",
-    "爱星座",
-    "咨询师",
-    "老师",
-    "用户",
-    "客户",
-    "管理后台",
-    "后台",
-    "客户端",
-    "前端",
-    "后端",
-    "小程序",
-    "APP",
-    "App",
-    "app",
-    "系统",
-    "平台",
-    "产品",
-)
-
-_GENERIC_SINGLE_TERMS = {
-    "塔塔",
-    "心予",
-    "爱星座",
-    "咨询师",
-    "老师",
-    "用户",
-    "客户",
-    "后台",
-    "管理后台",
-    "前端",
-    "后端",
-    "客户端",
-    "小程序",
-    "app",
-    "系统",
-    "平台",
-    "产品",
-    "版本",
-    "需求",
-    "优化",
-    "调整",
-    "修改",
-    "新增",
-    "支持",
-    "功能",
-    "相关",
-}
-
-_VERSION_ONLY_RE = re.compile(r"^v?\d+(?:\.\d+)+$", re.I)
-
 _VALID_STATUSES = ("active", "blocked", "on_hold", "done")
 _VALID_PRIORITIES = ("high", "medium", "low")
+
+
+_GENERIC_CN_STRIP_RE = re.compile(
+    r"(咨询师|倾听师|老师|用户|大师|后台|前台|前端|后端|客户端|服务端|产品|运营|教研|"
+    r"竞品调研|竞品|调研|需求|事项|功能|版本|优化|修改|增加|新增|调整|升级|改版|"
+    r"跟进|推进|排查|修复|处理|评估|确认|同步|方案|问题|相关|以及|或者)"
+)
 
 
 def extract_search_keywords(
@@ -121,31 +75,20 @@ def extract_search_keywords(
     parent_name: str = "",
     scan_prompt: str = "",
 ) -> dict[str, list[str]]:
-    """Extract focused Feishu search keywords (excluding broad parent/version noise)."""
-    clean_name = strip_emoji(name).strip()
+    """Extract focused Feishu search keywords strictly anchored on topic name (never broad parent words)."""
+    clean_name = re.sub(r"^【[^】]{1,16}】\s*", "", strip_emoji(name).strip()).strip()
     clean_parent = strip_emoji(parent_name).strip()
     clean_prompt = strip_emoji(scan_prompt).strip()
 
     search_terms: list[str] = []
     match_terms: list[str] = []
-    context_terms: list[str] = []
     seen_s: set[str] = set()
     seen_m: set[str] = set()
-    seen_c: set[str] = set()
-
-    def _is_usable_term(tok: str) -> bool:
-        t = tok.strip()
-        low = t.lower()
-        if len(t) < 2 or low in _STOPWORDS or low in _GENERIC_SINGLE_TERMS:
-            return False
-        if _VERSION_ONLY_RE.fullmatch(t):
-            return False
-        return True
 
     def _add_search(tok: str) -> None:
         t = tok.strip()
         low = t.lower()
-        if not _is_usable_term(t) or low in seen_s:
+        if len(t) < 2 or low in _STOPWORDS or low in seen_s:
             return
         seen_s.add(low)
         search_terms.append(t)
@@ -153,68 +96,58 @@ def extract_search_keywords(
     def _add_match(tok: str) -> None:
         t = tok.strip()
         low = t.lower()
-        if not _is_usable_term(t) or low in seen_m:
+        if len(t) < 2 or low in _STOPWORDS or low in seen_m:
             return
         seen_m.add(low)
         match_terms.append(t)
 
-    def _add_context(tok: str) -> None:
-        t = tok.strip()
-        low = t.lower()
-        if len(t) < 2 or low in _STOPWORDS or low in seen_c:
-            return
-        seen_c.add(low)
-        context_terms.append(t)
-
-    # 1. Primary topic name & core suffix after generic prefix (e.g. "咨询师派单" -> "派单")
+    # 1. Exact topic name first
     if clean_name:
         _add_search(clean_name)
         _add_match(clean_name)
-        for pfx in _GENERIC_PREFIXES:
-            if clean_name.startswith(pfx) and len(clean_name) > len(pfx):
-                core_suffix = clean_name[len(pfx) :].strip(" -_/|")
-                if len(core_suffix) >= 2:
-                    _add_search(core_suffix)
-                    _add_match(core_suffix)
 
-        for part in re.split(r"[\s/|｜、,，:：;；()（）\[\]【】]+", clean_name):
-            p = part.strip()
-            if not p:
-                continue
-            _add_search(p)
-            _add_match(p)
-            for pfx in _GENERIC_PREFIXES:
-                if p.startswith(pfx) and len(p) > len(pfx):
-                    core_suffix = p[len(pfx) :].strip(" -_/|")
-                    if len(core_suffix) >= 2:
-                        _add_search(core_suffix)
-                        _add_match(core_suffix)
-
-    # 2. Quoted phrases inside prompt or title
+    # 2. Quoted phrases inside title or scan_prompt
     for q in re.findall(r"[「『\"']([^」』\"']{2,30})[」』\"']", f"{clean_name} {clean_prompt}"):
         _add_search(q)
         _add_match(q)
 
-    # 3. Positive tokens from user scan_prompt (skip negative clauses)
+    # 3. Core tokens and stripped Chinese business stems from topic name ONLY
+    if clean_name:
+        for part in re.split(r"[\s/|｜、,，:：;；()（）\[\]【】+＋&＆]+", clean_name):
+            p = part.strip()
+            if len(p) < 2:
+                continue
+            _add_match(p)
+            _add_search(p)
+            if re.fullmatch(r"[\u4e00-\u9fa5]{3,}", p):
+                for stem in _GENERIC_CN_STRIP_RE.sub(" ", p).split():
+                    stem = stem.strip()
+                    if len(stem) >= 2 and stem.lower() not in _STOPWORDS:
+                        _add_match(stem)
+                        _add_search(stem)
+            m_ver = re.match(r"^([\u4e00-\u9fa5A-Za-z]+)(v\d+(?:\.\d+)?)$", p, re.I)
+            if m_ver:
+                _add_match(m_ver.group(1))
+                _add_match(m_ver.group(2))
+                _add_search(m_ver.group(2))
+
+    # 4. Version tag standalone ONLY when this topic itself is a version (no parent_name)
+    if not clean_parent:
+        for v in re.findall(r"(?i)v\d+(?:\.\d+)+", f"{clean_name} {clean_prompt}"):
+            _add_match(v)
+            _add_search(v)
+
+    # 5. Positive keywords from scan_prompt (skip exclude directives)
     if clean_prompt:
         for part in re.split(r"[\s/|｜、,，。:：;；()（）\[\]【】]+", clean_prompt):
             p = part.strip()
-            if len(p) < 2 or len(p) > 24:
+            if len(p) < 2 or len(p) > 20:
                 continue
-            if p.startswith(("排除", "不要", "忽略", "除了")):
+            if p.startswith(("排除", "不要", "忽略", "剔除", "只看", "重点", "关注")):
                 continue
             _add_match(p)
             if len(search_terms) < 4:
                 _add_search(p)
-
-    # 4. Parent terms go to context_terms ONLY (used for weight boost, never standalone hits)
-    if clean_parent:
-        for part in re.split(r"[\s/|｜、,，:：;；()（）\[\]【】]+", clean_parent):
-            p = part.strip()
-            if len(p) >= 2:
-                _add_context(p)
-        for v in re.findall(r"(?i)v\d+(?:\.\d+)+", clean_parent):
-            _add_context(v)
 
     if not search_terms and clean_name:
         search_terms.append(clean_name)
@@ -224,7 +157,6 @@ def extract_search_keywords(
     return {
         "search_terms": search_terms[:4],
         "match_terms": match_terms[:10],
-        "context_terms": context_terms[:6],
     }
 
 
@@ -450,38 +382,6 @@ def collect_topic_feishu_evidence(
         if mid and mid not in dedup_msgs:
             dedup_msgs[mid] = cm
 
-    # Resolve raw oc_... chat IDs into human-readable group / p2p chat names
-    unresolved_cids = {
-        str(m.get("chat_id", "") or "")
-        for m in dedup_msgs.values()
-        if str(m.get("chat_id", "") or "")
-        and (not str(m.get("chat_name", "") or "").strip() or str(m.get("chat_name", "")).startswith("oc_"))
-    }
-    if unresolved_cids:
-        chat_name_map: dict[str, str] = {
-            str(ch.get("chat_id", "")): str(ch.get("name", ""))
-            for ch in candidate_chats.values()
-            if ch.get("chat_id") and ch.get("name")
-        }
-        if not unresolved_cids.issubset(chat_name_map.keys()):
-            cl_res = run_lark(["im", "+chat-list", "--types=group,p2p", "--page-size", "100"], timeout=20)
-            if isinstance(cl_res, dict) and cl_res.get("ok"):
-                data_obj = cl_res.get("data") if isinstance(cl_res.get("data"), dict) else {}
-                for ch in data_obj.get("chats") or []:
-                    if not isinstance(ch, dict):
-                        continue
-                    cid = str(ch.get("chat_id", "") or "")
-                    cname = strip_emoji(str(ch.get("name", "") or "")).strip()
-                    if cid and cname and not cname.startswith("oc_"):
-                        chat_name_map[cid] = cname
-        for m in dedup_msgs.values():
-            cid = str(m.get("chat_id", "") or "")
-            cur_name = str(m.get("chat_name", "") or "").strip()
-            if cid in chat_name_map and (not cur_name or cur_name.startswith("oc_")):
-                m["chat_name"] = chat_name_map[cid]
-            elif (not cur_name or cur_name.startswith("oc_")) and not m.get("is_self") and m.get("sender_name"):
-                m["chat_name"] = f"会话:{m['sender_name']}"
-
     # Filter readable messages and sort chronologically
     all_msgs = [m for m in dedup_msgs.values() if _msg_readable_text(m)]
     all_msgs.sort(key=lambda m: str(m.get("create_time", "") or ""))
@@ -670,7 +570,6 @@ def _build_topic_scan_prompt(
     todos: list[dict[str, Any]],
     existing_logs: list[dict[str, Any]],
     now: datetime,
-    user_name: str = "",
 ) -> str:
     reroll_count = int(req.get("rerollCount") or 0)
     compact_msgs = [
@@ -703,7 +602,6 @@ def _build_topic_scan_prompt(
 
     payload = {
         "today": now.strftime("%Y-%m-%d (%A)"),
-        "user_name": strip_emoji(user_name).strip(),
         "topic_name": str(req.get("name", "") or ""),
         "category": str(req.get("category", "") or "版本迭代"),
         "parent_name": str(req.get("parentName", "") or ""),
@@ -727,10 +625,10 @@ def _build_topic_scan_prompt(
         "严格要求：\n"
         "1. 绝对禁止输出任何 Emoji 表情符号，全部使用纯中文和标准标点。\n"
         "2. 仅输出合法 JSON，不要包含 Markdown 代码块或多余文字。\n"
-        "3. 用户填写的 scan_prompt（扫描要求）优先级最高：若指定了关注重点、角色或排除项，必须严格遵守；无关噪声（纯打包播报、其他无关需求闲聊）不要混入。\n"
-        "4. proposed_logs 只提炼直接围绕 topic_name 本身的进展、结论或卡点：如果某条消息是包含多个需求的汇总规划清单，只摘录与 topic_name 相关的部分，严禁把同版本里的其他无关需求一并抄录。尽量带上可读群名作为 source_label 与 source_url；若 existing_topic_logs 中已记录相同进展，请勿重复。\n"
-        "5. matched_todos 必须且只能从输入 board_todos 的 todo_id 中挑选，并严守「宁缺毋滥、严禁同版本连坐」原则：若存在 parent_name（说明 topic_name 只是该大版本下的单个子需求），只允许勾选直接服务于 topic_name 本身的待办！严禁因为同属 parent_name 版本或在群里曾并列提及就把同版本其他平级需求的待办（例如其他功能调研、无关端改造等）拉进来！宁可只匹配 1 条高度精准的待办，也绝不误选或凑数。\n"
-        "6. suggested_contacts 只列需要协同沟通的其他同事，不要把用户本人（user_name）放入 suggested_contacts；new_todos 仅提取飞书中明确围绕 topic_name 本身且需要本人后续跟进、同时不在 board_todos 中的动作（若已当场聊完闭环则不要生成）。\n"
+        "3. 用户填写的 scan_prompt（扫描要求）优先级最高：若指定了关注重点、角色或排除项，必须严格遵守；无关噪声（纯打包播报、其他无关需求闲聊）不要混入。若存在 parent_name（例如父事项是版本「塔塔 V5.7」、当前事项是具体子需求「咨询师派单」），必须只保留与当前具体子需求 topic_name 直接相关的飞书讨论和待办，严禁把同版本下的其他无关需求（如审核、表单、星盘、投放等）混入。\n"
+        "4. proposed_logs 按日期提炼有价值的进展或结论（每条内容 1-2 句说清推进/卡点/结论），尽量带上命中的 source_label 和 source_url；若 existing_topic_logs 中已记录完全相同的进展，请勿重复。\n"
+        "5. matched_todos 必须且只能从输入 board_todos 的 todo_id 中挑选确实与本事项（或 scan_prompt）相关的待办，禁止捏造 todo_id。\n"
+        "6. new_todos 仅提取飞书中明确需要本人后续跟进、且在 board_todos 中尚未存在的动作（若已当场聊完闭环则不要生成待办）。\n"
         + reroll_note
         + "7. 返回 JSON 结构：\n"
         '{"suggested_summary":"一句话概括当前整体阶段与关键卡点",'
@@ -750,10 +648,8 @@ def _rule_fallback_preview(
     messages: list[dict[str, Any]],
     todos: list[dict[str, Any]],
     now: datetime,
-    context_terms: list[str] | None = None,
 ) -> dict[str, Any]:
     low_terms = [t.lower() for t in match_terms if t]
-    low_ctx = [t.lower() for t in (context_terms or []) if t]
     proposed_logs: list[dict[str, Any]] = []
     seen_log_txt: set[str] = set()
 
@@ -792,27 +688,22 @@ def _rule_fallback_preview(
 
     proposed_logs.reverse()
 
-    scored_todos: list[tuple[int, dict[str, Any], list[str]]] = []
+    matched_todos: list[dict[str, Any]] = []
     for td in todos:
         hay = (
             f"{td.get('title', '')} {td.get('sub_tag', '')} "
-            f"{td.get('prepare', '')} {td.get('ask_who', '')}"
+            f"{td.get('prepare', '')} {td.get('ask_who', '')} {td.get('category', '')}"
         ).lower()
         hits = [t for t in match_terms if t.lower() in hay]
-        if not hits:
-            continue
-        ctx_hits = sum(1 for ct in low_ctx if ct in hay)
-        score = len(hits) * 10 + ctx_hits * 2
-        scored_todos.append((score, td, hits))
-
-    scored_todos.sort(key=lambda x: x[0], reverse=True)
-    matched_todos: list[dict[str, Any]] = [
-        {
-            "todo_id": td["id"],
-            "reason": f"命中核心词：{'、'.join(hits[:3])}",
-        }
-        for _score, td, hits in scored_todos[:20]
-    ]
+        if hits:
+            matched_todos.append(
+                {
+                    "todo_id": td["id"],
+                    "reason": f"命中关键词：{'、'.join(hits[:3])}",
+                }
+            )
+            if len(matched_todos) >= 20:
+                break
 
     summary_parts: list[str] = []
     if proposed_logs:
@@ -1013,7 +904,6 @@ def run_topic_scan(req: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     kw_info = extract_search_keywords(name, parent_name, scan_prompt)
     search_terms = kw_info["search_terms"]
     match_terms = kw_info["match_terms"]
-    context_terms = kw_info.get("context_terms") or []
     warnings: list[str] = []
 
     cached = _get_cached_evidence(reuse_cache_key) if reuse_cache_key else None
@@ -1080,7 +970,6 @@ def run_topic_scan(req: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     ]
 
     effective_cfg = _resolve_effective_cfg(cfg, warnings)
-    user_name = str(effective_cfg.get("user", {}).get("name", "") or "").strip()
     prompt = _build_topic_scan_prompt(
         req=req,
         match_terms=match_terms,
@@ -1089,21 +978,13 @@ def run_topic_scan(req: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         todos=todos,
         existing_logs=existing_logs,
         now=now,
-        user_name=user_name,
     )
 
     llm_raw, engine, llm_err = _call_topic_scan_llm(prompt, effective_cfg, reroll_count=reroll_count)
     if llm_raw is None:
         if llm_err:
             warnings.append(f"大模型调用失败，已切换关键词规则提炼：{llm_err[:120]}")
-        llm_raw = _rule_fallback_preview(
-            req,
-            match_terms,
-            messages,
-            todos,
-            now,
-            context_terms=context_terms,
-        )
+        llm_raw = _rule_fallback_preview(req, match_terms, messages, todos, now)
         engine = "rule"
 
     return _finalize_preview(

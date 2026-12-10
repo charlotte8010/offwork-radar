@@ -161,10 +161,7 @@ export default function TopicAiScanModal({
     setMatchedTodos(
       preview.matchedTodos.map((mt: TopicScanMatchedTodo) => ({
         ...mt,
-        selected:
-          !mt.currentTopicId ||
-          mt.currentTopicId === draft.topicId ||
-          (Boolean(parentId) && mt.currentTopicId === parentId),
+        selected: !mt.currentTopicId || mt.currentTopicId === draft.topicId,
       })),
     );
     setNewTodos(
@@ -514,7 +511,7 @@ export default function TopicAiScanModal({
                   }`}
                 >
                   <Search className="h-3.5 w-3.5" />
-                  <span>{cacheKey ? '重新扫描飞书' : '扫描飞书与待办'}</span>
+                  <span>{cacheKey ? '重新扫描飞书' : 'AI 扫描飞书与待办'}</span>
                 </button>
 
                 <button
@@ -524,7 +521,7 @@ export default function TopicAiScanModal({
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-50"
                 >
                   <Link2 className="h-3.5 w-3.5" />
-                  <span>仅云端匹配待办</span>
+                  <span>仅匹配看板待办</span>
                 </button>
               </div>
 
@@ -857,11 +854,8 @@ export default function TopicAiScanModal({
                 ) : (
                   <div className="space-y-1.5">
                     {matchedTodos.map((mt: EditableMatchedTodo) => {
-                      const inParentTopic = Boolean(parentId) && mt.currentTopicId === parentId;
                       const inOtherTopic =
-                        Boolean(mt.currentTopicId) &&
-                        mt.currentTopicId !== draft.topicId &&
-                        !inParentTopic;
+                        Boolean(mt.currentTopicId) && mt.currentTopicId !== draft.topicId;
                       return (
                         <label
                           key={mt.todoId}
@@ -894,11 +888,6 @@ export default function TopicAiScanModal({
                               {mt.dueDate && mt.dueDate !== '待定' ? (
                                 <span className="text-[10px] text-[#64748B] tabular-nums">
                                   截止 {mt.dueDate}
-                                </span>
-                              ) : null}
-                              {inParentTopic ? (
-                                <span className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] text-[#2563EB]">
-                                  原属父事项：{mt.currentTopicName || parentTopicName}（勾选后细化移入）
                                 </span>
                               ) : null}
                               {inOtherTopic ? (

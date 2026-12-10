@@ -2189,126 +2189,151 @@ export class RadarService {
     return job;
   }
 
-  private extractTopicMatchTerms(
-    name: string,
+  private extractTopicMatchProfile(
+    cleanName: string,
     parentName: string,
-    scanPrompt: string,
-  ): { primary: string[]; context: string[] } {
-    const genericPrefixes = [
-      '塔塔',
-      '心予',
-      '爱星座',
-      '咨询师',
-      '老师',
-      '用户',
-      '客户',
-      '管理后台',
-      '后台',
-      '客户端',
-      '前端',
-      '后端',
-      '小程序',
-      'APP',
-      'App',
-      'app',
-      '系统',
-      '平台',
-      '产品',
-    ];
-    const genericStop = new Set([
-      '塔塔',
-      '心予',
-      '爱星座',
-      '咨询师',
-      '老师',
-      '用户',
-      '客户',
-      '后台',
-      '管理后台',
-      '前端',
-      '后端',
-      '客户端',
-      '小程序',
-      'app',
-      '系统',
-      '平台',
-      '产品',
-      '版本',
-      '需求',
+    cleanPrompt: string,
+  ): {
+    exactTerms: string[];
+    coreTerms: string[];
+    promptTerms: string[];
+    excludeTerms: string[];
+    contextTerms: string[];
+  } {
+    const genericWords = new Set<string>([
       '事项',
+      '需求',
+      '项目',
+      '功能',
+      '版本',
       '优化',
+      '改进',
       '调整',
       '修改',
-      '新增',
-      '支持',
-      '功能',
+      '升级',
+      '改版',
+      '方案',
+      '进展',
+      '问题',
+      '跟进',
+      '推进',
       '相关',
       '以及',
       '或者',
-      '进展',
+      '如果',
+      '处理',
+      '开发',
+      '上线',
+      '调研',
+      '竞品',
+      '竞品调研',
+      '评估',
+      '确认',
+      '排查',
+      '修复',
+      '后台',
+      '前端',
+      '后端',
+      '客户端',
+      '产品',
+      '咨询师',
+      '老师',
+      '用户',
+      '页面',
+      '列表',
+      '配置',
+      '策略',
+      '规则',
+      '逻辑',
+      '流程',
     ]);
-    const versionOnlyRe = /^v?\d+(?:\.\d+)+$/i;
 
-    const primarySet = new Set<string>();
-    const contextSet = new Set<string>();
+    const genericStripRe =
+      /(咨询师|倾听师|老师|用户|大师|后台|前台|前端|后端|客户端|服务端|产品|运营|教研|竞品调研|竞品|调研|需求|事项|功能|版本|优化|修改|增加|新增|调整|升级|改版|跟进|推进|排查|修复|处理|评估|确认|同步|方案|问题|相关|以及|或者)/g;
 
-    const addPrimary = (raw: string) => {
-      const clean = raw.replace(/^["'「『（(]+|["'」』）)]+$/g, '').trim();
+    const exactTerms: string[] = [];
+    const coreTerms: string[] = [];
+    const promptTerms: string[] = [];
+    const excludeTerms: string[] = [];
+    const contextTerms: string[] = [];
+
+    const pushUnique = (arr: string[], val: string) => {
+      const clean = val.trim();
       if (clean.length < 2) return;
-      if (genericStop.has(clean.toLowerCase())) return;
-      if (versionOnlyRe.test(clean)) return;
-      primarySet.add(clean);
-      for (const pfx of genericPrefixes) {
-        if (clean.startsWith(pfx) && clean.length > pfx.length) {
-          const suffix = clean.slice(pfx.length).replace(/^[\s\-_/|]+/, '');
-          if (suffix.length >= 2 && !genericStop.has(suffix.toLowerCase())) {
-            primarySet.add(suffix);
-          }
+      if (!arr.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+        arr.push(clean);
+      }
+    };
+
+    const splitTokens = (text: string): string[] => {
+      const raw = text.match(/[^\s/|,，。、:：;；()（）\[\]【】+＋&＆]+/g) ?? [];
+      return raw
+        .map((s) => s.replace(/^["'「『]+|["'」』]+$/g, '').trim())
+        .filter((s) => s.length >= 2);
+    };
+
+    // 1. Exact topic name (strip leading 【5.7】-like prefixes)
+    const strippedTitle = cleanName.replace(/^【[^】]{1,16}】\s*/, '').trim();
+    if (strippedTitle.length >= 2) {
+      pushUnique(exactTerms, strippedTitle);
+    }
+
+    // 2. Core tokens from topic name ONLY (never from parentName!)
+    for (const tok of splitTokens(strippedTitle)) {
+      if (!genericWords.has(tok)) {
+        pushUnique(coreTerms, tok);
+      }
+      // For compound Chinese phrases like "咨询师派单" or "后台修改服务时长", strip generic prefixes/suffixes
+      if (/^[\u4e00-\u9fa5]{3,}$/.test(tok)) {
+        const residualParts = tok
+          .replace(genericStripRe, ' ')
+          .split(/\s+/)
+          .map((x) => x.trim())
+          .filter((x) => x.length >= 2 && !genericWords.has(x));
+        for (const rp of residualParts) {
+          pushUnique(coreTerms, rp);
         }
       }
-    };
-
-    const addContext = (raw: string) => {
-      const clean = raw.replace(/^["'「『（(]+|["'」』）)]+$/g, '').trim();
-      if (clean.length >= 2) {
-        contextSet.add(clean);
-      }
-    };
-
-    addPrimary(name);
-    for (const part of name.split(/[\s/|｜、,，:：;；()（）[\]【】]+/)) {
-      addPrimary(part);
     }
 
-    const quoted = scanPrompt.match(/["'「『]([^"'」』]{2,30})["'」』]/g) ?? [];
-    for (const q of quoted) {
-      addPrimary(q);
-    }
-    for (const part of scanPrompt.split(/[\s/|｜、,，。:：;；()（）[\]【】]+/)) {
-      const p = part.trim();
-      if (p.length < 2 || p.length > 24) continue;
-      if (p.startsWith('排除') || p.startsWith('不要') || p.startsWith('忽略') || p.startsWith('除了')) {
-        continue;
-      }
-      addPrimary(p);
+    // Fallback if title consisted solely of generic words
+    if (coreTerms.length === 0 && strippedTitle.length >= 2) {
+      pushUnique(coreTerms, strippedTitle);
     }
 
-    if (parentName) {
-      for (const part of parentName.split(/[\s/|｜、,，:：;；()（）[\]【】]+/)) {
-        addContext(part);
+    // 3. Scan prompt positive & exclude terms
+    if (cleanPrompt) {
+      const excludeMatches =
+        cleanPrompt.match(/(?:排除|不要|忽略|剔除)([^\s,，。;；、]{2,16})/g) ?? [];
+      for (const em of excludeMatches) {
+        const body = em.replace(/^(?:排除|不要|忽略|剔除)/, '').trim();
+        if (body.length >= 2) pushUnique(excludeTerms, body);
       }
-      const versions = parentName.match(/[vV]\d+(?:\.\d+)+/g) ?? [];
-      for (const v of versions) {
-        addContext(v);
+      for (const tok of splitTokens(cleanPrompt)) {
+        if (/^(?:排除|不要|忽略|剔除|只看|重点|关注)/.test(tok)) continue;
+        if (!genericWords.has(tok) && tok.length <= 16) {
+          pushUnique(promptTerms, tok);
+        }
       }
     }
 
-    if (primarySet.size === 0 && name.trim()) {
-      primarySet.add(name.trim());
+    // 4. Parent context terms (bonus scoring only, NEVER trigger match alone)
+    if (parentName.trim()) {
+      for (const tok of splitTokens(parentName)) {
+        pushUnique(contextTerms, tok);
+      }
+      const vers = parentName.match(/[vV]\d+(?:\.\d+)?/g) ?? [];
+      for (const v of vers) {
+        pushUnique(contextTerms, v);
+      }
     }
+
     return {
-      primary: Array.from(primarySet).slice(0, 10),
-      context: Array.from(contextSet).slice(0, 6),
+      exactTerms: exactTerms.slice(0, 4),
+      coreTerms: coreTerms.slice(0, 8),
+      promptTerms: promptTerms.slice(0, 6),
+      excludeTerms: excludeTerms.slice(0, 6),
+      contextTerms: contextTerms.slice(0, 6),
     };
   }
 
@@ -2343,14 +2368,11 @@ export class RadarService {
       topicName: r.topicId ? topicNameMap.get(r.topicId) ?? '' : '',
     }));
 
-    const { primary: keywords, context: contextTerms } = this.extractTopicMatchTerms(
-      cleanName,
-      dto.parentName ?? '',
-      cleanPrompt,
-    );
-    const warnings: string[] = [
-      '本次使用云端仅待办模式（未扫描飞书聊天）；若需一并抓取飞书进展，请确认电脑端监听运行中后点击「重新扫描飞书」。',
-    ];
+    const profile = this.extractTopicMatchProfile(cleanName, dto.parentName ?? '', cleanPrompt);
+    const keywords = Array.from(
+      new Set([...profile.exactTerms, ...profile.coreTerms, ...profile.promptTerms]),
+    ).slice(0, 10);
+    const warnings: string[] = [];
 
     let engine = 'cloud-rule';
     let suggestedSummary = '';
@@ -2380,8 +2402,8 @@ export class RadarService {
         })),
       };
       const llmPrompt =
-        '你是工作看板整理助手。请根据目标事项标题和用户的扫描要求，从已有待办列表 todos 中挑出直接与该事项相关的待办，禁止使用任何 Emoji。\n' +
-        '重要规则：严禁「同版本连坐」！若存在 parent_name（表示 topic_name 只是该版本下的单个子需求），只挑直接服务于 topic_name 本身的待办，绝不要因为同属 parent_name 版本就把其他平级需求的待办拉进来，宁缺毋滥。\n' +
+        '你是工作看板整理助手。请根据目标事项标题 topic_name 和用户扫描要求 scan_prompt，从已有待办列表 todos 中挑出真正属于该具体事项的待办，禁止使用任何 Emoji。\n' +
+        '严格相关性：如果存在 parent_name（例如父版本是「塔塔 V5.7」、当前子需求是「咨询师派单」），必须只挑选与当前具体子需求 topic_name 直接相关的待办，严禁把同版本下的其他无关需求待办混进来。\n' +
         '仅输出合法 JSON：{"suggested_summary":"一句话概括待办现状","suggested_status":"active|blocked|on_hold|done","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
         (rerollCount > 0
           ? `这是第 ${rerollCount} 次重新提炼（重 Roll），请换更贴合用户要求的角度筛选。\n`
@@ -2469,33 +2491,87 @@ export class RadarService {
     }
 
     if (engine === 'cloud-rule') {
+      warnings.push(
+        '当前使用云端关键词精确匹配（未扫描飞书，且云端「模型设置」暂未配置 API Key）；点击蓝色「扫描飞书与待办」将调用本机大模型并同步扫描飞书聊天。',
+      );
       const scored: Array<{ score: number; item: TopicScanMatchedTodo }> = [];
       for (const td of todoDtos) {
-        const hay = `${td.title} ${td.subTag} ${td.prepare} ${td.askWho}`.toLowerCase();
-        const hits = keywords.filter((kw) => hay.includes(kw.toLowerCase()));
-        if (hits.length === 0) continue;
-        const ctxHits = contextTerms.filter((ct) => hay.includes(ct.toLowerCase())).length;
-        const score = hits.length * 10 + ctxHits * 2;
-        scored.push({
-          score,
-          item: {
-            todoId: td.id,
-            title: td.title,
-            category: td.category,
-            dueDate: td.dueDate,
-            currentTopicId: td.topicId,
-            currentTopicName: td.topicName,
-            reason: `命中核心词：${hits.slice(0, 3).join('、')}`,
-          },
-        });
+        const titleHay = `${td.title} ${td.subTag}`.toLowerCase();
+        const fullHay = `${td.title} ${td.subTag} ${td.prepare} ${td.askWho}`.toLowerCase();
+
+        // Filter out user-excluded terms
+        if (
+          profile.excludeTerms.length > 0 &&
+          profile.excludeTerms.some((ex) => fullHay.includes(ex.toLowerCase()))
+        ) {
+          continue;
+        }
+
+        let score = 0;
+        const hitReasons: string[] = [];
+
+        for (const term of profile.exactTerms) {
+          const low = term.toLowerCase();
+          if (titleHay.includes(low)) {
+            score += 12;
+            hitReasons.push(term);
+          } else if (fullHay.includes(low)) {
+            score += 8;
+            hitReasons.push(term);
+          }
+        }
+
+        for (const term of profile.coreTerms) {
+          if (hitReasons.includes(term)) continue;
+          const low = term.toLowerCase();
+          if (titleHay.includes(low)) {
+            score += 6;
+            hitReasons.push(term);
+          } else if (fullHay.includes(low)) {
+            score += 4;
+            hitReasons.push(term);
+          }
+        }
+
+        for (const term of profile.promptTerms) {
+          if (hitReasons.includes(term)) continue;
+          const low = term.toLowerCase();
+          if (fullHay.includes(low)) {
+            score += 3;
+            hitReasons.push(term);
+          }
+        }
+
+        // Only award parent-context bonus when core/title/prompt already matched
+        if (score >= 4) {
+          if (profile.contextTerms.some((ct) => fullHay.includes(ct.toLowerCase()))) {
+            score += 1;
+          }
+          scored.push({
+            score,
+            item: {
+              todoId: td.id,
+              title: td.title,
+              category: td.category,
+              dueDate: td.dueDate,
+              currentTopicId: td.topicId,
+              currentTopicName: td.topicName,
+              reason: `精准命中核心词：${hitReasons.slice(0, 3).join('、')}`,
+            },
+          });
+        }
       }
       scored.sort((a, b) => b.score - a.score);
-      for (const entry of scored) {
-        matchedTodos.push(entry.item);
+      for (const s of scored.slice(0, 20)) {
+        matchedTodos.push(s.item);
       }
       if (matchedTodos.length > 0 && !suggestedSummary) {
-        suggestedSummary = `已从当前看板识别出 ${matchedTodos.length} 项关联待办待跟进。`;
+        suggestedSummary = `已从当前看板精准识别出 ${matchedTodos.length} 项关联待办待跟进。`;
       }
+    } else {
+      warnings.push(
+        '本次使用云端仅待办模式（未扫描飞书聊天）；若需一并抓取飞书进展，请点击蓝色「扫描飞书与待办」。',
+      );
     }
 
     const nowIso = new Date().toISOString();
