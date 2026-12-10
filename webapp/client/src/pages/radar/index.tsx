@@ -111,9 +111,13 @@ export default function RadarPage() {
   const [menuNewCatName, setMenuNewCatName] = useState<string>('');
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Two-stage completion / exit collapse animation state
+  // Two-stage completion / exit collapse & in-place enter expansion animation state
   const [exitingStages, setExitingStages] = useState<Record<string, ExitAnimStage>>({});
+  const [enteringIds, setEnteringIds] = useState<string[]>([]);
+  const [restoredHighlightIds, setRestoredHighlightIds] = useState<string[]>([]);
   const exitTimersRef = useRef<Map<string, number[]>>(new Map());
+  const enterCancelsRef = useRef<Map<string, () => void>>(new Map());
+  const pinnedOrderRef = useRef<Map<string, number>>(new Map());
   const [expandedContextIds, setExpandedContextIds] = useState<string[]>([]);
 
   // Undo banner state
@@ -169,6 +173,51 @@ export default function RadarPage() {
     setLightboxState({ images, index });
   }, []);
 
+  const clearEnterAnim = useCallback((id: string) => {
+    const cancel = enterCancelsRef.current.get(id);
+    if (cancel) {
+      cancel();
+      enterCancelsRef.current.delete(id);
+    }
+    setEnteringIds((prev: string[]) =>
+      prev.includes(id) ? prev.filter((x: string) => x !== id) : prev,
+    );
+    setRestoredHighlightIds((prev: string[]) =>
+      prev.includes(id) ? prev.filter((x: string) => x !== id) : prev,
+    );
+  }, []);
+
+  const triggerEnterAnim = useCallback(
+    (id: string) => {
+      clearEnterAnim(id);
+      setEnteringIds((prev: string[]) => (prev.includes(id) ? prev : [...prev, id]));
+      setRestoredHighlightIds((prev: string[]) => (prev.includes(id) ? prev : [...prev, id]));
+      let cancelled = false;
+      let raf1 = 0;
+      let raf2 = 0;
+      let highlightTimer = 0;
+      raf1 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        raf2 = window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          setEnteringIds((prev: string[]) => prev.filter((x: string) => x !== id));
+        });
+      });
+      highlightTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        setRestoredHighlightIds((prev: string[]) => prev.filter((x: string) => x !== id));
+        enterCancelsRef.current.delete(id);
+      }, 550);
+      enterCancelsRef.current.set(id, () => {
+        cancelled = true;
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+        window.clearTimeout(highlightTimer);
+      });
+    },
+    [clearEnterAnim],
+  );
+
   const clearExitAnim = useCallback((id: string) => {
     const timers = exitTimersRef.current.get(id);
     if (timers) {
@@ -187,6 +236,7 @@ export default function RadarPage() {
 
   const scheduleExitCollapse = useCallback(
     (id: string, twoStage: boolean, onDone: () => void) => {
+      clearEnterAnim(id);
       clearExitAnim(id);
       setOpenMenuItemId((prev: string | null) => (prev === id ? null : prev));
       if (twoStage) {
@@ -217,11 +267,12 @@ export default function RadarPage() {
         exitTimersRef.current.set(id, [t]);
       }
     },
-    [clearExitAnim],
+    [clearEnterAnim, clearExitAnim],
   );
 
   useEffect(() => {
     const timersMap = exitTimersRef.current;
+    const cancelsMap = enterCancelsRef.current;
     return () => {
       for (const list of timersMap.values()) {
         for (const tid of list) {
@@ -229,6 +280,10 @@ export default function RadarPage() {
         }
       }
       timersMap.clear();
+      for (const cancel of cancelsMap.values()) {
+        cancel();
+      }
+      cancelsMap.clear();
     };
   }, []);
 
@@ -241,6 +296,15 @@ export default function RadarPage() {
     setErrorMsg('');
     try {
       const data: BoardResponse = await radarApi.fetchBoard();
+      const nextPinnedOrder = new Map<string, number>();
+      let orderIdx = 0;
+      for (const it of [...data.standup, ...data.todos]) {
+        if (it.pinned) {
+          nextPinnedOrder.set(it.id, orderIdx);
+          orderIdx += 1;
+        }
+      }
+      pinnedOrderRef.current = nextPinnedOrder;
       setBoard(data);
     } catch (error) {
       logger.error('加载看板失败', error);
@@ -434,36 +498,53 @@ export default function RadarPage() {
     }
   }, [categories, newTodoCategory]);
 
+  const compareRadarItems = useCallback((a: RadarItemDto, b: RadarItemDto): number => {
+    const ap: boolean = Boolean(a.pinned);
+    const bp: boolean = Boolean(b.pinned);
+    if (ap !== bp) return ap ? -1 : 1;
+    if (ap && bp) {
+      const oa: number = pinnedOrderRef.current.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const ob: number = pinnedOrderRef.current.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+    }
+    if (a.createdAt !== b.createdAt) {
+      return b.createdAt.localeCompare(a.createdAt);
+    }
+    return a.id.localeCompare(b.id);
+  }, []);
+
   const activeStandup: RadarItemDto[] = useMemo(
     () =>
       standupItems
         .filter((item: RadarItemDto) => !item.done && !item.onHold)
-        .sort(
-          (a: RadarItemDto, b: RadarItemDto) =>
-            Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
-        ),
-    [standupItems],
+        .sort(compareRadarItems),
+    [standupItems, compareRadarItems],
   );
 
   const activeTodos: RadarItemDto[] = useMemo(
-    () => todoItems.filter((item: RadarItemDto) => !item.done && !item.onHold),
-    [todoItems],
+    () =>
+      todoItems
+        .filter((item: RadarItemDto) => !item.done && !item.onHold)
+        .sort(compareRadarItems),
+    [todoItems, compareRadarItems],
   );
 
   const onHoldItems: RadarItemDto[] = useMemo(
-    () => [
-      ...standupItems.filter((item: RadarItemDto) => !item.done && item.onHold),
-      ...todoItems.filter((item: RadarItemDto) => !item.done && item.onHold),
-    ],
-    [standupItems, todoItems],
+    () =>
+      [
+        ...standupItems.filter((item: RadarItemDto) => !item.done && item.onHold),
+        ...todoItems.filter((item: RadarItemDto) => !item.done && item.onHold),
+      ].sort(compareRadarItems),
+    [standupItems, todoItems, compareRadarItems],
   );
 
   const archivedItems: RadarItemDto[] = useMemo(
-    () => [
-      ...standupItems.filter((item: RadarItemDto) => item.done),
-      ...todoItems.filter((item: RadarItemDto) => item.done),
-    ],
-    [standupItems, todoItems],
+    () =>
+      [
+        ...standupItems.filter((item: RadarItemDto) => item.done),
+        ...todoItems.filter((item: RadarItemDto) => item.done),
+      ].sort(compareRadarItems),
+    [standupItems, todoItems, compareRadarItems],
   );
 
   const categoryCounts: Array<{ name: string; count: number }> = useMemo(() => {
@@ -529,33 +610,37 @@ export default function RadarPage() {
         if (!isArchiveView && !isOnHoldView && onlyPromise && !t.isSelfPromise) return false;
         return true;
       })
-      .sort(
-        (a: RadarItemDto, b: RadarItemDto) =>
-          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
-      );
-  }, [currentListBase, activeSubTag, isArchiveView, isOnHoldView, onlyUrgent, onlyPromise]);
+      .sort(compareRadarItems);
+  }, [currentListBase, activeSubTag, isArchiveView, isOnHoldView, onlyUrgent, onlyPromise, compareRadarItems]);
 
-  const applyLocalDone = useCallback((item: RadarItemDto, nextDone: boolean) => {
-    setBoard((prev: BoardResponse | null) => {
-      if (!prev) return prev;
-      const patchList = (list: RadarItemDto[]): RadarItemDto[] =>
-        list.map((x: RadarItemDto) =>
-          x.id === item.id
-            ? {
-                ...x,
-                done: nextDone,
-                onHold: nextDone ? false : x.onHold,
-                pinned: nextDone ? false : x.pinned,
-              }
-            : x,
-        );
-      return {
-        ...prev,
-        standup: item.section === 'standup' ? patchList(prev.standup) : prev.standup,
-        todos: item.section === 'todo' ? patchList(prev.todos) : prev.todos,
-      };
-    });
-  }, []);
+  const applyLocalDone = useCallback(
+    (
+      item: RadarItemDto,
+      nextDone: boolean,
+      restoreFlags?: { onHold?: boolean; pinned?: boolean },
+    ) => {
+      setBoard((prev: BoardResponse | null) => {
+        if (!prev) return prev;
+        const patchList = (list: RadarItemDto[]): RadarItemDto[] =>
+          list.map((x: RadarItemDto) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  done: nextDone,
+                  onHold: nextDone ? false : (restoreFlags?.onHold ?? x.onHold),
+                  pinned: nextDone ? false : (restoreFlags?.pinned ?? x.pinned),
+                }
+              : x,
+          );
+        return {
+          ...prev,
+          standup: item.section === 'standup' ? patchList(prev.standup) : prev.standup,
+          todos: item.section === 'todo' ? patchList(prev.todos) : prev.todos,
+        };
+      });
+    },
+    [],
+  );
 
   const applyLocalHold = useCallback((item: RadarItemDto, nextHold: boolean) => {
     setBoard((prev: BoardResponse | null) => {
@@ -591,6 +676,9 @@ export default function RadarPage() {
       showBanner(nextHold ? `已挂起「${item.title}」` : `已恢复「${item.title}」`, async () => {
         clearExitAnim(item.id);
         applyLocalHold(item, !nextHold);
+        if (useCollapseAnim) {
+          triggerEnterAnim(item.id);
+        }
         await radarApi.updateRadarItem(item.id, { onHold: !nextHold });
       });
     } catch (error) {
@@ -603,6 +691,15 @@ export default function RadarPage() {
 
   const handleTogglePinItem = async (item: RadarItemDto) => {
     const nextPinned: boolean = !item.pinned;
+    if (nextPinned) {
+      const minOrder: number =
+        pinnedOrderRef.current.size > 0
+          ? Math.min(...Array.from(pinnedOrderRef.current.values()))
+          : 0;
+      pinnedOrderRef.current.set(item.id, minOrder - 1);
+    } else {
+      pinnedOrderRef.current.delete(item.id);
+    }
     setBoard((prev: BoardResponse | null) => {
       if (!prev) return prev;
       const patch = (list: RadarItemDto[]): RadarItemDto[] =>
@@ -662,6 +759,18 @@ export default function RadarPage() {
 
     if (nextDone) {
       if (exitingStages[item.id]) return;
+      const prevPinned: boolean = Boolean(item.pinned);
+      const prevOnHold: boolean = Boolean(item.onHold);
+      const prevPinnedOrder: number | undefined = pinnedOrderRef.current.get(item.id);
+      const restorePinnedOrder = () => {
+        if (!prevPinned) return;
+        const minOrder: number =
+          pinnedOrderRef.current.size > 0
+            ? Math.min(...Array.from(pinnedOrderRef.current.values()))
+            : 0;
+        pinnedOrderRef.current.set(item.id, prevPinnedOrder ?? minOrder - 1);
+      };
+
       if (useCollapseAnim) {
         scheduleExitCollapse(item.id, true, () => {
           applyLocalDone(item, true);
@@ -677,8 +786,16 @@ export default function RadarPage() {
         }
         showBanner(`已归档「${item.title}」`, async () => {
           clearExitAnim(item.id);
-          applyLocalDone(item, false);
-          await radarApi.updateRadarItem(item.id, { done: false });
+          restorePinnedOrder();
+          applyLocalDone(item, false, { onHold: prevOnHold, pinned: prevPinned });
+          if (useCollapseAnim) {
+            triggerEnterAnim(item.id);
+          }
+          await radarApi.updateRadarItem(item.id, {
+            done: false,
+            onHold: prevOnHold,
+            pinned: prevPinned,
+          });
           if (item.topicId) {
             void refreshTopicsSilently();
           }
@@ -686,7 +803,11 @@ export default function RadarPage() {
       } catch (error) {
         logger.error('同步归档状态失败', error);
         clearExitAnim(item.id);
-        applyLocalDone(item, false);
+        restorePinnedOrder();
+        applyLocalDone(item, false, { onHold: prevOnHold, pinned: prevPinned });
+        if (useCollapseAnim) {
+          triggerEnterAnim(item.id);
+        }
         setErrorMsg('同步归档状态失败，请重试');
       }
       return;
@@ -710,6 +831,9 @@ export default function RadarPage() {
       showBanner(`已恢复「${item.title}」`, async () => {
         clearExitAnim(item.id);
         applyLocalDone(item, true);
+        if (useCollapseAnim) {
+          triggerEnterAnim(item.id);
+        }
         await radarApi.updateRadarItem(item.id, { done: true });
         if (item.topicId) {
           void refreshTopicsSilently();
@@ -1450,12 +1574,15 @@ export default function RadarPage() {
                     const isCheckedAnim: boolean = exitStage === 'checked';
                     const isCollapsing: boolean = exitStage === 'collapsing';
                     const isExiting: boolean = Boolean(exitStage);
+                    const isEntering: boolean = enteringIds.includes(item.id);
+                    const isRestoredHighlight: boolean = restoredHighlightIds.includes(item.id);
+                    const isZeroHeight: boolean = isCollapsing || isEntering;
                     const isExpanded: boolean = expandedContextIds.includes(item.id);
                     return (
                       <div
                         key={item.id}
                         className={`grid transition-[grid-template-rows,margin,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                          isCollapsing
+                          isZeroHeight
                             ? 'pointer-events-none mb-0 grid-rows-[0fr] opacity-0'
                             : 'mb-2 grid-rows-[1fr] opacity-100 last:mb-0'
                         }`}
@@ -1466,7 +1593,9 @@ export default function RadarPage() {
                             className={`min-w-0 cursor-pointer rounded-md border px-3 py-2 transition-[transform,background-color,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                               isCheckedAnim || isCollapsing
                                 ? 'border-[#BBF7D0] bg-[#F0FDF4]'
-                                : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]'
+                                : isRestoredHighlight
+                                  ? 'border-[#93C5FD] bg-[#EFF6FF]'
+                                  : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]'
                             } ${item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                               isCollapsing ? 'translate-x-5 scale-[0.985]' : 'translate-x-0 scale-100'
                             } ${isExiting ? 'pointer-events-none' : ''}`}
@@ -1976,6 +2105,9 @@ export default function RadarPage() {
                     const isCheckedAnim: boolean = exitStage === 'checked';
                     const isCollapsing: boolean = exitStage === 'collapsing';
                     const isExiting: boolean = Boolean(exitStage);
+                    const isEntering: boolean = enteringIds.includes(item.id);
+                    const isRestoredHighlight: boolean = restoredHighlightIds.includes(item.id);
+                    const isZeroHeight: boolean = isCollapsing || isEntering;
                     const isMenuOpen: boolean = openMenuItemId === item.id;
                     const isStandupItem: boolean = item.section === 'standup';
 
@@ -1985,7 +2117,7 @@ export default function RadarPage() {
                         className={`grid transition-[grid-template-rows,margin,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                           isMenuOpen ? 'relative z-30' : ''
                         } ${
-                          isCollapsing
+                          isZeroHeight
                             ? 'pointer-events-none mb-0 grid-rows-[0fr] opacity-0'
                             : 'mb-2 grid-rows-[1fr] opacity-100 last:mb-0'
                         }`}
@@ -1995,7 +2127,9 @@ export default function RadarPage() {
                             className={`relative min-w-0 rounded-lg border px-3.5 py-3 transition-[transform,background-color,border-color,opacity] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                               isCheckedAnim || isCollapsing
                                 ? 'border-[#BBF7D0] bg-[#F0FDF4]'
-                                : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1]'
+                                : isRestoredHighlight
+                                  ? 'border-[#93C5FD] bg-[#EFF6FF]'
+                                  : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1]'
                             } ${item.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                               isCollapsing ? 'translate-x-5 scale-[0.985]' : 'translate-x-0 scale-100'
                             } ${isExiting ? 'pointer-events-none' : ''} ${
