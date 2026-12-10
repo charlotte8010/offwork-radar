@@ -574,35 +574,28 @@ export default function SearchResultsPanel({
                     topic.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
                   }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {parentTopic ? (
-                          <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
-                            {renderHighlightedText(parentTopic.name, query)} /
-                          </span>
-                        ) : null}
-                        <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
-                          {renderHighlightedText(topic.name, query)}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      {parentTopic ? (
+                        <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                          {renderHighlightedText(parentTopic.name, query)} /
                         </span>
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                        >
-                          {badge.label}
+                      ) : null}
+                      <span className="text-sm font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                        {renderHighlightedText(topic.name, query)}
+                      </span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                        {renderHighlightedText(topic.category || '版本迭代', query)}
+                      </span>
+                      {topic.leadOwner ? (
+                        <span className="text-[11px] text-[#64748B]">
+                          负责人：{renderHighlightedText(topic.leadOwner, query)}
                         </span>
-                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                          {renderHighlightedText(topic.category || '版本迭代', query)}
-                        </span>
-                        {topic.leadOwner ? (
-                          <span className="text-[11px] text-[#64748B]">
-                            负责人：{renderHighlightedText(topic.leadOwner, query)}
-                          </span>
-                        ) : null}
-                      </div>
-                      {topic.summary ? (
-                        <p className="mt-1 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
-                          {renderRichText(topic.summary, { toLingxiUrl, shouldOpenBlank, query })}
-                        </p>
                       ) : null}
                     </div>
 
@@ -629,6 +622,11 @@ export default function SearchResultsPanel({
                       </button>
                     </div>
                   </div>
+                  {topic.summary ? (
+                    <p className="mt-1.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                      {renderRichText(topic.summary, { toLingxiUrl, shouldOpenBlank, query })}
+                    </p>
+                  ) : null}
 
                   {matchedLogs.length > 0 ? (
                     <div className="mt-2.5 space-y-1 border-t border-[#F1F5F9] pt-2">

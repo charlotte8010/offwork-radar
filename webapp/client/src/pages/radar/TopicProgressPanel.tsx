@@ -914,55 +914,25 @@ export default function TopicProgressPanel({
                     </button>
                   </div>
                 ) : null}
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!tpParent && hasChildren ? (
-                        <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
-                      ) : null}
-                      <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
-                        {tp.name}
-                      </h3>
-                      <span
-                        className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
-                      >
-                        {meta.label}
-                      </span>
-                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                        {tp.category}
-                      </span>
-                    </div>
-                    {tp.summary ? (
-                      <p className="mt-1.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
-                        {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
-                      </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    {!tpParent && hasChildren ? (
+                      <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
                     ) : null}
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
-                      {tp.leadOwner ? (
-                        <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-medium text-[#1E293B]">
-                          负责人：{tp.leadOwner}
-                        </span>
-                      ) : null}
-                      {tp.contacts.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[#64748B]">沟通：</span>
-                          {tp.contacts.map((c: TopicContact, idx: number) => (
-                            <span
-                              key={`${c.role}-${c.name}-${idx}`}
-                              className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${contactRoleBadgeClass(c.role)}`}
-                            >
-                              {c.role} · {c.name}
-                            </span>
-                          ))}
-                        </div>
-                      ) : !tp.leadOwner && tp.owners ? (
-                        <span>相关人：{tp.owners}</span>
-                      ) : null}
-                      <span>最近更新：{tp.lastActivityDate || '暂无'}</span>
-                    </div>
+                    <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                      {tp.name}
+                    </h3>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
+                    >
+                      {meta.label}
+                    </span>
+                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                      {tp.category}
+                    </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       title={tp.pinned ? '取消置顶' : '置顶事项'}
@@ -1040,6 +1010,35 @@ export default function TopicProgressPanel({
                       <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
+                </div>
+
+                {tp.summary ? (
+                  <p className="mt-2.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                    {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
+                  </p>
+                ) : null}
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
+                  {tp.leadOwner ? (
+                    <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-medium text-[#1E293B]">
+                      负责人：{tp.leadOwner}
+                    </span>
+                  ) : null}
+                  {tp.contacts.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[#64748B]">沟通：</span>
+                      {tp.contacts.map((c: TopicContact, idx: number) => (
+                        <span
+                          key={`${c.role}-${c.name}-${idx}`}
+                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${contactRoleBadgeClass(c.role)}`}
+                        >
+                          {c.role} · {c.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : !tp.leadOwner && tp.owners ? (
+                    <span>相关人：{tp.owners}</span>
+                  ) : null}
+                  <span>最近更新：{tp.lastActivityDate || '暂无'}</span>
                 </div>
 
                 {isMergingThis ? (
@@ -2239,72 +2238,48 @@ export default function TopicProgressPanel({
                     cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
                   } ${isChildCard ? 'bg-[#F8FAFC]/50' : ''}`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => toggleExpandCard(cardTp.id)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
                     >
-                      <span className="mt-0.5 text-[#64748B]">
+                      <span className="shrink-0 text-[#64748B]">
                         {cardExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {isChildCard ? (
-                            <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
-                          ) : isFolder ? (
-                            <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
-                          ) : null}
-                          <span className="text-sm font-semibold text-[#1E293B]">
-                            {cardTp.name}
-                          </span>
-                          <span
-                            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
-                          >
-                            {cardMeta.label}
-                          </span>
-                          {!isChildCard && isFolder ? (
-                            <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
-                              {children.length} 个子需求
-                            </span>
-                          ) : null}
-                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                            剩 {cardTodoEntries.length} 项待办
-                          </span>
-                          <span className="text-[11px] text-[#64748B] tabular-nums">
-                            更新 {formatShortDate(cardTp.lastActivityDate)}
-                          </span>
-                        </div>
-                        {cardTp.leadOwner || cardTp.contacts.length > 0 ? (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                            {cardTp.leadOwner ? (
-                              <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-medium text-[#1E293B]">
-                                负责人：{cardTp.leadOwner}
-                              </span>
-                            ) : null}
-                            {cardTp.contacts.map((c: TopicContact, idx: number) => (
-                              <span
-                                key={`${c.role}-${c.name}-${idx}`}
-                                className={`rounded border px-1.5 py-0.5 font-medium ${contactRoleBadgeClass(c.role)}`}
-                              >
-                                {c.role} · {c.name}
-                              </span>
-                            ))}
-                          </div>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        {isChildCard ? (
+                          <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                        ) : isFolder ? (
+                          <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
                         ) : null}
-                        {cardTp.summary ? (
-                          <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[#475569]">
-                            {cardTp.summary}
-                          </p>
+                        <span className="text-sm font-semibold text-[#1E293B]">
+                          {cardTp.name}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cardMeta.badgeClass}`}
+                        >
+                          {cardMeta.label}
+                        </span>
+                        {!isChildCard && isFolder ? (
+                          <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
+                            {children.length} 个子需求
+                          </span>
                         ) : null}
+                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                          剩 {cardTodoEntries.length} 项待办
+                        </span>
+                        <span className="text-[11px] text-[#64748B] tabular-nums">
+                          更新 {formatShortDate(cardTp.lastActivityDate)}
+                        </span>
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {!isChildCard && children.length > 0 ? (
                         <button
                           type="button"
@@ -2348,6 +2323,32 @@ export default function TopicProgressPanel({
                       </button>
                     </div>
                   </div>
+
+                  {cardTp.leadOwner || cardTp.contacts.length > 0 ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6 text-[11px]">
+                      {cardTp.leadOwner ? (
+                        <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-medium text-[#1E293B]">
+                          负责人：{cardTp.leadOwner}
+                        </span>
+                      ) : null}
+                      {cardTp.contacts.map((c: TopicContact, idx: number) => (
+                        <span
+                          key={`${c.role}-${c.name}-${idx}`}
+                          className={`rounded border px-1.5 py-0.5 font-medium ${contactRoleBadgeClass(c.role)}`}
+                        >
+                          {c.role} · {c.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {cardTp.summary ? (
+                    <p
+                      onClick={() => toggleExpandCard(cardTp.id)}
+                      className="mt-1.5 cursor-pointer pl-6 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]"
+                    >
+                      {cardTp.summary}
+                    </p>
+                  ) : null}
 
                   {/* Collapsed Summary Preview */}
                   {!cardExpanded ? (
