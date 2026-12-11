@@ -19,6 +19,8 @@ import type {
   MergeTopicRequest,
   RadarItemDto,
   RenameCategoryRequest,
+  ReorderTopicRequest,
+  ReorderTopicResponse,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
   StartTopicScanRequest,
@@ -288,6 +290,22 @@ export async function updateTopic(id: string, payload: UpdateTopicRequest): Prom
     return res.data;
   } catch (error) {
     logger.error('更新事项失败', error);
+    throw error;
+  }
+}
+
+export async function reorderTopic(payload: ReorderTopicRequest): Promise<ReorderTopicResponse> {
+  try {
+    const res = await withTransientRetry(() =>
+      axiosForBackend<ReorderTopicResponse>({
+        url: '/api/radar/topics/reorder',
+        method: 'POST',
+        data: payload,
+      }),
+    );
+    return res.data;
+  } catch (error) {
+    logger.error('调整事项排序失败', error);
     throw error;
   }
 }

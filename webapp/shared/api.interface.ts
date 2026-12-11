@@ -234,6 +234,18 @@ export interface MergeTopicRequest {
   targetTopicId: string;
 }
 
+export interface ReorderTopicRequest {
+  topicId: string;
+  parentId?: string | null;
+  orderedIds: string[];
+  pinned?: boolean;
+}
+
+export interface ReorderTopicResponse {
+  ok: boolean;
+  topic: TopicDto;
+}
+
 export interface DeleteTopicResponse {
   ok: boolean;
   id: string;

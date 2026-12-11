@@ -17,6 +17,7 @@ import {
   RadarImageRef,
   RadarItemDto,
   RadarMetaDto,
+  ReorderTopicResponse,
   SyncStatusDto,
   TestLlmConfigResponse,
   TopicContact,
@@ -43,6 +44,7 @@ import {
   CreateTopicDto,
   CreateTopicLogDto,
   FetchLlmModelsDto,
+  ReorderTopicDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
   StartTopicScanDto,
@@ -67,6 +69,8 @@ const TOPIC_SCAN_META_KEY = 'topic_scan_request';
 const LLM_CONFIG_META_KEY = 'llm_config';
 const PINNED_META_KEY = 'pinned_ids';
 const TOPIC_PARENTS_META_KEY = 'topic_parents';
+const TOPIC_ORDER_META_KEY = 'topic_order';
+const ROOT_ORDER_KEY = '__root__';
 const SYNC_RUNNING_STALE_MS = 4 * 60 * 1000;
 const SYNC_PENDING_STALE_MS = 60 * 1000;
 
@@ -446,6 +450,111 @@ export class RadarService {
       });
   }
 
+  private async getTopicOrderStore(): Promise<Record<string, string[]>> {
+    const rows: RadarMetaRow[] = await this.db
+      .select()
+      .from(radarMeta)
+      .where(eq(radarMeta.metaKey, TOPIC_ORDER_META_KEY))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return {};
+    try {
+      const parsed: unknown = JSON.parse(row.coreGroupsJson || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {};
+      }
+      const clean: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const ck = k.trim();
+        if (!ck || !Array.isArray(v)) continue;
+        const ids = Array.from(
+          new Set(
+            v
+              .filter((item): item is string => typeof item === 'string')
+              .map((item) => item.trim())
+              .filter(Boolean),
+          ),
+        );
+        if (ids.length > 0) {
+          clean[ck] = ids;
+        }
+      }
+      return clean;
+    } catch {
+      return {};
+    }
+  }
+
+  private async saveTopicOrderStore(store: Record<string, string[]>): Promise<void> {
+    const clean: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(store)) {
+      const ck = k.trim();
+      if (!ck || !Array.isArray(v)) continue;
+      const ids = Array.from(new Set(v.map((item) => item.trim()).filter(Boolean)));
+      if (ids.length > 0) {
+        clean[ck] = ids;
+      }
+    }
+    const serialized = JSON.stringify(clean);
+    await this.db
+      .insert(radarMeta)
+      .values({
+        metaKey: TOPIC_ORDER_META_KEY,
+        lastRunDisplay: '',
+        windowLabel: '',
+        coreGroupsJson: serialized,
+      })
+      .onConflictDoUpdate({
+        target: radarMeta.metaKey,
+        set: {
+          coreGroupsJson: serialized,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
+  private compareTopicRows(
+    a: { id: string; status: TopicStatus; lastActivityDate: string; createdAt: Date; pinned: boolean; parentId: string | null },
+    b: { id: string; status: TopicStatus; lastActivityDate: string; createdAt: Date; pinned: boolean; parentId: string | null },
+    orderIndexByBucket: Map<string, Map<string, number>>,
+    pinnedTopicIndex: Map<string, number>,
+  ): number {
+    const bucketA = a.parentId ?? ROOT_ORDER_KEY;
+    const bucketB = b.parentId ?? ROOT_ORDER_KEY;
+    if (bucketA !== bucketB) {
+      if (bucketA === ROOT_ORDER_KEY) return -1;
+      if (bucketB === ROOT_ORDER_KEY) return 1;
+      return bucketA.localeCompare(bucketB);
+    }
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const bucketMap = orderIndexByBucket.get(bucketA);
+    if (bucketMap) {
+      const idxA = bucketMap.get(a.id);
+      const idxB = bucketMap.get(b.id);
+      if (idxA !== undefined && idxB !== undefined && idxA !== idxB) {
+        return idxA - idxB;
+      }
+      if (idxA !== undefined && idxB === undefined) return -1;
+      if (idxA === undefined && idxB !== undefined) return 1;
+    }
+    if (a.pinned && b.pinned) {
+      return (pinnedTopicIndex.get(a.id) ?? 0) - (pinnedTopicIndex.get(b.id) ?? 0);
+    }
+    const wa: number = TOPIC_STATUS_SORT_WEIGHT[a.status];
+    const wb: number = TOPIC_STATUS_SORT_WEIGHT[b.status];
+    if (wa !== wb) return wa - wb;
+    if (a.lastActivityDate !== b.lastActivityDate) {
+      return b.lastActivityDate.localeCompare(a.lastActivityDate);
+    }
+    const createdA = a.createdAt instanceof Date ? a.createdAt.toISOString() : String(a.createdAt);
+    const createdB = b.createdAt instanceof Date ? b.createdAt.toISOString() : String(b.createdAt);
+    if (createdA !== createdB) {
+      return createdB.localeCompare(createdA);
+    }
+    return a.id.localeCompare(b.id);
+  }
+
   private resolveTopicParentMap(
     topicRows: RadarTopicRow[],
     rawParents: Record<string, string>,
@@ -590,6 +699,14 @@ export class RadarService {
 
     const rawTopicParents = await this.getTopicParentsStore();
     const resolvedTopicParents = this.resolveTopicParentMap(topicRows, rawTopicParents);
+    const rawTopicOrder = await this.getTopicOrderStore();
+    const orderIndexByBucket = new Map<string, Map<string, number>>();
+    for (const [bucketKey, ids] of Object.entries(rawTopicOrder)) {
+      orderIndexByBucket.set(
+        bucketKey,
+        new Map<string, number>(ids.map((id: string, idx: number) => [id, idx])),
+      );
+    }
 
     const logRows: RadarTopicLogRow[] = await this.db
       .select()
@@ -613,22 +730,28 @@ export class RadarService {
           resolvedTopicParents.get(tr.id) ?? null,
         ),
       )
-      .sort((a: TopicDto, b: TopicDto) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-        if (a.pinned && b.pinned) {
-          return (pinnedTopicIndex.get(a.id) ?? 0) - (pinnedTopicIndex.get(b.id) ?? 0);
-        }
-        const wa: number = TOPIC_STATUS_SORT_WEIGHT[a.status];
-        const wb: number = TOPIC_STATUS_SORT_WEIGHT[b.status];
-        if (wa !== wb) return wa - wb;
-        if (a.lastActivityDate !== b.lastActivityDate) {
-          return b.lastActivityDate.localeCompare(a.lastActivityDate);
-        }
-        if (a.createdAt !== b.createdAt) {
-          return b.createdAt.localeCompare(a.createdAt);
-        }
-        return a.id.localeCompare(b.id);
-      });
+      .sort((a: TopicDto, b: TopicDto) =>
+        this.compareTopicRows(
+          {
+            id: a.id,
+            status: a.status,
+            lastActivityDate: a.lastActivityDate,
+            createdAt: new Date(a.createdAt),
+            pinned: a.pinned,
+            parentId: a.parentId,
+          },
+          {
+            id: b.id,
+            status: b.status,
+            lastActivityDate: b.lastActivityDate,
+            createdAt: new Date(b.createdAt),
+            pinned: b.pinned,
+            parentId: b.parentId,
+          },
+          orderIndexByBucket,
+          pinnedTopicIndex,
+        ),
+      );
 
     return {
       meta,
@@ -1092,6 +1215,16 @@ export class RadarService {
       await this.saveTopicParentsStore(topicParents);
     }
 
+    const topicOrder = await this.getTopicOrderStore();
+    const bucketKey = validParentId ?? ROOT_ORDER_KEY;
+    if (topicOrder[bucketKey] && topicOrder[bucketKey].length > 0) {
+      topicOrder[bucketKey] = [
+        inserted[0].id,
+        ...topicOrder[bucketKey].filter((itemId: string) => itemId !== inserted[0].id),
+      ];
+      await this.saveTopicOrderStore(topicOrder);
+    }
+
     this.logger.log(`Created topic ${inserted[0].id}: ${cleanName}`);
     return this.toTopicDto(inserted[0], [], false, validParentId);
   }
@@ -1108,7 +1241,8 @@ export class RadarService {
     }
 
     const topicParents = await this.getTopicParentsStore();
-    let nextParentId: string | null = topicParents[id] ?? null;
+    const oldParentId: string | null = topicParents[id] ?? null;
+    let nextParentId: string | null = oldParentId;
     if (dto.parentId !== undefined) {
       const validatedParentId = await this.validateParentIdForTopic(id, dto.parentId, topicParents);
       if (validatedParentId) {
@@ -1118,6 +1252,27 @@ export class RadarService {
       }
       await this.saveTopicParentsStore(topicParents);
       nextParentId = validatedParentId;
+    }
+
+    if (oldParentId !== nextParentId) {
+      const topicOrder = await this.getTopicOrderStore();
+      const oldBucket = oldParentId ?? ROOT_ORDER_KEY;
+      const newBucket = nextParentId ?? ROOT_ORDER_KEY;
+      let orderChanged = false;
+      if (topicOrder[oldBucket]) {
+        const filtered = topicOrder[oldBucket].filter((itemId: string) => itemId !== id);
+        if (filtered.length !== topicOrder[oldBucket].length) {
+          topicOrder[oldBucket] = filtered;
+          orderChanged = true;
+        }
+      }
+      if (topicOrder[newBucket] && topicOrder[newBucket].length > 0 && !topicOrder[newBucket].includes(id)) {
+        topicOrder[newBucket] = [id, ...topicOrder[newBucket]];
+        orderChanged = true;
+      }
+      if (orderChanged) {
+        await this.saveTopicOrderStore(topicOrder);
+      }
     }
 
     const updated: RadarTopicRow[] = await this.db
@@ -1152,6 +1307,200 @@ export class RadarService {
 
     const logs: TopicLogDto[] = await this.getTopicLogs(id);
     return this.toTopicDto(updated[0], logs, isPinned, nextParentId);
+  }
+
+  async reorderTopic(dto: ReorderTopicDto): Promise<ReorderTopicResponse> {
+    const existingRows: RadarTopicRow[] = await this.db
+      .select()
+      .from(radarTopic)
+      .where(eq(radarTopic.id, dto.topicId))
+      .limit(1);
+
+    const existing = existingRows[0];
+    if (!existing) {
+      throw new NotFoundException('事项不存在');
+    }
+    if (existing.status === 'suggested') {
+      throw new BadRequestException('待确认事项暂不支持排序或归入文件夹');
+    }
+
+    const topicParents = await this.getTopicParentsStore();
+    const oldParentId: string | null = topicParents[dto.topicId] ?? null;
+    let nextParentId: string | null = oldParentId;
+    if (dto.parentId !== undefined) {
+      nextParentId = await this.validateParentIdForTopic(dto.topicId, dto.parentId, topicParents);
+      if (nextParentId) {
+        topicParents[dto.topicId] = nextParentId;
+      } else {
+        delete topicParents[dto.topicId];
+      }
+      await this.saveTopicParentsStore(topicParents);
+    }
+
+    const pinnedStore = await this.getPinnedStore();
+    let pinnedChanged = false;
+    if (typeof dto.pinned === 'boolean') {
+      const currentlyPinned = pinnedStore.topicIds.includes(dto.topicId);
+      if (dto.pinned && !currentlyPinned) {
+        pinnedStore.topicIds = [dto.topicId, ...pinnedStore.topicIds];
+        pinnedChanged = true;
+      } else if (!dto.pinned && currentlyPinned) {
+        pinnedStore.topicIds = pinnedStore.topicIds.filter((id: string) => id !== dto.topicId);
+        pinnedChanged = true;
+      }
+    }
+
+    const pinnedSet = new Set<string>(pinnedStore.topicIds);
+    const pinnedTopicIndex = new Map<string, number>(
+      pinnedStore.topicIds.map((id: string, idx: number) => [id, idx]),
+    );
+
+    const allTopicRows: RadarTopicRow[] = await this.db
+      .select()
+      .from(radarTopic)
+      .orderBy(desc(radarTopic.lastActivityDate), desc(radarTopic.createdAt), asc(radarTopic.id))
+      .limit(300);
+
+    const resolvedParents = this.resolveTopicParentMap(allTopicRows, topicParents);
+    const oldBucketKey = oldParentId ?? ROOT_ORDER_KEY;
+    const newBucketKey = nextParentId ?? ROOT_ORDER_KEY;
+
+    const orderStore = await this.getTopicOrderStore();
+    if (oldBucketKey !== newBucketKey && orderStore[oldBucketKey]) {
+      orderStore[oldBucketKey] = orderStore[oldBucketKey].filter(
+        (id: string) => id !== dto.topicId,
+      );
+    }
+
+    const orderIndexByBucket = new Map<string, Map<string, number>>();
+    for (const [bucketKey, ids] of Object.entries(orderStore)) {
+      orderIndexByBucket.set(
+        bucketKey,
+        new Map<string, number>(ids.map((id: string, idx: number) => [id, idx])),
+      );
+    }
+
+    const bucketMembers = allTopicRows.filter(
+      (tr: RadarTopicRow) =>
+        tr.status !== 'suggested' && (resolvedParents.get(tr.id) ?? null) === nextParentId,
+    );
+    const bucketMemberIdSet = new Set<string>(bucketMembers.map((tr: RadarTopicRow) => tr.id));
+
+    const baselineRows = bucketMembers
+      .filter((tr: RadarTopicRow) => oldBucketKey === newBucketKey || tr.id !== dto.topicId)
+      .sort((a: RadarTopicRow, b: RadarTopicRow) =>
+        this.compareTopicRows(
+          {
+            id: a.id,
+            status: isTopicStatus(a.status) ? a.status : 'active',
+            lastActivityDate: a.lastActivityDate,
+            createdAt: a.createdAt,
+            pinned: pinnedSet.has(a.id),
+            parentId: resolvedParents.get(a.id) ?? null,
+          },
+          {
+            id: b.id,
+            status: isTopicStatus(b.status) ? b.status : 'active',
+            lastActivityDate: b.lastActivityDate,
+            createdAt: b.createdAt,
+            pinned: pinnedSet.has(b.id),
+            parentId: resolvedParents.get(b.id) ?? null,
+          },
+          orderIndexByBucket,
+          pinnedTopicIndex,
+        ),
+      );
+    const baselineIds = baselineRows.map((tr: RadarTopicRow) => tr.id);
+
+    const cleanOrderedIds = Array.from(
+      new Set(dto.orderedIds.filter((id: string) => bucketMemberIdSet.has(id))),
+    );
+    if (bucketMemberIdSet.has(dto.topicId) && !cleanOrderedIds.includes(dto.topicId)) {
+      cleanOrderedIds.push(dto.topicId);
+    }
+
+    const cleanWithoutMoved =
+      oldBucketKey !== newBucketKey
+        ? cleanOrderedIds.filter((id: string) => id !== dto.topicId)
+        : cleanOrderedIds;
+    const replaceSet = new Set<string>(cleanWithoutMoved);
+    const baseWithoutMoved =
+      oldBucketKey !== newBucketKey
+        ? baselineIds
+        : baselineIds;
+    let cursor = 0;
+    const mergedOrder: string[] = baseWithoutMoved.map((id: string) =>
+      replaceSet.has(id) ? cleanWithoutMoved[cursor++] : id,
+    );
+    for (const extraId of cleanWithoutMoved) {
+      if (!mergedOrder.includes(extraId)) {
+        mergedOrder.push(extraId);
+      }
+    }
+
+    if (bucketMemberIdSet.has(dto.topicId) && !mergedOrder.includes(dto.topicId)) {
+      const movedIdx = cleanOrderedIds.indexOf(dto.topicId);
+      let inserted = false;
+      for (let i = movedIdx - 1; i >= 0; i -= 1) {
+        const prevId = cleanOrderedIds[i];
+        const pos = mergedOrder.indexOf(prevId);
+        if (pos !== -1) {
+          mergedOrder.splice(pos + 1, 0, dto.topicId);
+          inserted = true;
+          break;
+        }
+      }
+      if (!inserted) {
+        for (let i = movedIdx + 1; i < cleanOrderedIds.length; i += 1) {
+          const nextId = cleanOrderedIds[i];
+          const pos = mergedOrder.indexOf(nextId);
+          if (pos !== -1) {
+            mergedOrder.splice(pos, 0, dto.topicId);
+            inserted = true;
+            break;
+          }
+        }
+      }
+      if (!inserted) {
+        mergedOrder.push(dto.topicId);
+      }
+    }
+
+    orderStore[newBucketKey] = mergedOrder;
+    await this.saveTopicOrderStore(orderStore);
+
+    // Sync relative order of pinned items in this bucket so pinned sort matches custom order
+    const bucketPinnedOrder = mergedOrder.filter((id: string) => pinnedSet.has(id));
+    if (bucketPinnedOrder.length >= 2) {
+      const bucketPinnedSet = new Set<string>(bucketPinnedOrder);
+      let pCursor = 0;
+      const nextGlobalPinned = pinnedStore.topicIds.map((id: string) =>
+        bucketPinnedSet.has(id) ? bucketPinnedOrder[pCursor++] : id,
+      );
+      const changed = nextGlobalPinned.some(
+        (id: string, idx: number) => id !== pinnedStore.topicIds[idx],
+      );
+      if (changed) {
+        pinnedStore.topicIds = nextGlobalPinned;
+        pinnedChanged = true;
+      }
+    }
+
+    if (pinnedChanged) {
+      await this.savePinnedStore(pinnedStore);
+    }
+
+    const logs: TopicLogDto[] = await this.getTopicLogs(dto.topicId);
+    const topicDto = this.toTopicDto(
+      existing,
+      logs,
+      pinnedStore.topicIds.includes(dto.topicId),
+      nextParentId,
+    );
+    this.logger.log(
+      `Reordered topic ${dto.topicId} -> parent=${nextParentId ?? 'root'}, count=${mergedOrder.length}`,
+    );
+    return { ok: true, topic: topicDto };
   }
 
   async mergeTopic(sourceId: string, targetTopicId: string): Promise<TopicDto> {
@@ -1225,6 +1574,34 @@ export class RadarService {
       await this.saveTopicParentsStore(topicParents);
     }
 
+    const topicOrder = await this.getTopicOrderStore();
+    let orderChanged = false;
+    const migratedChildren = topicOrder[sourceId] ?? [];
+    if (topicOrder[sourceId]) {
+      delete topicOrder[sourceId];
+      orderChanged = true;
+    }
+    if (migratedChildren.length > 0 && !targetIsChild) {
+      const validMigrated = migratedChildren.filter(
+        (cid: string) => topicParents[cid] === targetTopicId && cid !== targetTopicId,
+      );
+      if (validMigrated.length > 0) {
+        const existingTargetOrder = topicOrder[targetTopicId] ?? [];
+        topicOrder[targetTopicId] = Array.from(new Set([...existingTargetOrder, ...validMigrated]));
+        orderChanged = true;
+      }
+    }
+    for (const [bKey, ids] of Object.entries(topicOrder)) {
+      const filtered = ids.filter((itemId: string) => itemId !== sourceId);
+      if (filtered.length !== ids.length) {
+        topicOrder[bKey] = filtered;
+        orderChanged = true;
+      }
+    }
+    if (orderChanged) {
+      await this.saveTopicOrderStore(topicOrder);
+    }
+
     const store = await this.getPinnedStore();
     const targetPinned = store.topicIds.includes(targetTopicId);
     const logs: TopicLogDto[] = await this.getTopicLogs(targetTopicId);
@@ -1266,6 +1643,23 @@ export class RadarService {
     }
     if (parentsChanged) {
       await this.saveTopicParentsStore(topicParents);
+    }
+
+    const topicOrder = await this.getTopicOrderStore();
+    let orderChanged = false;
+    if (topicOrder[id]) {
+      delete topicOrder[id];
+      orderChanged = true;
+    }
+    for (const [bKey, ids] of Object.entries(topicOrder)) {
+      const filtered = ids.filter((itemId: string) => itemId !== id);
+      if (filtered.length !== ids.length) {
+        topicOrder[bKey] = filtered;
+        orderChanged = true;
+      }
+    }
+    if (orderChanged) {
+      await this.saveTopicOrderStore(topicOrder);
     }
 
     this.logger.log(`Deleted topic ${id}`);

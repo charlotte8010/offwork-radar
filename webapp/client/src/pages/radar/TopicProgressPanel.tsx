@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { logger } from '@lark-apaas/client-toolkit/logger';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,6 +14,7 @@ import {
   Folder,
   FolderOpen,
   GitMerge,
+  GripVertical,
   Image as ImageIcon,
   LayoutList,
   Link2,
@@ -25,6 +29,7 @@ import {
 import type {
   RadarImageRef,
   RadarItemDto,
+  ReorderTopicRequest,
   TopicContact,
   TopicDto,
   TopicLogDto,
@@ -41,6 +46,14 @@ import { renderRichText } from './textUtils';
 
 type TopicFilterTab = 'ongoing' | 'blocked' | 'on_hold' | 'done' | 'all';
 type TopicViewMode = 'split' | 'cards';
+type TopicDropPosition = 'before' | 'into' | 'after';
+type TopicDragScope = 'split' | 'card' | 'detail-children';
+
+interface TopicDropIndicator {
+  targetId: string;
+  position: TopicDropPosition;
+  scope: TopicDragScope;
+}
 
 const VIEW_STORAGE_KEY = 'offwork_radar_topic_view';
 
@@ -59,6 +72,7 @@ interface TopicProgressPanelProps {
   onOpenImage: (images: RadarImageRef[], index: number, title: string) => void;
   onOpenSuggestModal: () => void;
   onTogglePinTopic: (topic: TopicDto) => Promise<void>;
+  onReorderTopic: (payload: ReorderTopicRequest) => Promise<void>;
   toLingxiUrl: (url: string) => string;
   shouldOpenBlank: (rawUrl: string) => boolean;
 }
@@ -133,6 +147,7 @@ export default function TopicProgressPanel({
   onOpenImage,
   onOpenSuggestModal,
   onTogglePinTopic,
+  onReorderTopic,
   toLingxiUrl,
   shouldOpenBlank,
 }: TopicProgressPanelProps) {
@@ -204,6 +219,13 @@ export default function TopicProgressPanel({
   const [editLogDate, setEditLogDate] = useState<string>('');
   const [editLogContent, setEditLogContent] = useState<string>('');
   const [expandedLogContextIds, setExpandedLogContextIds] = useState<string[]>([]);
+
+  // Drag-and-drop & mobile sort mode
+  const [draggingTopicId, setDraggingTopicId] = useState<string>('');
+  const [dropIndicator, setDropIndicator] = useState<TopicDropIndicator | null>(null);
+  const [mobileSortMode, setMobileSortMode] = useState<boolean>(false);
+  const hoverExpandTimerRef = useRef<number | null>(null);
+  const hoverExpandTargetRef = useRef<string>('');
 
   const todayStr: string = getTodayCnDate();
 
@@ -776,6 +798,327 @@ export default function TopicProgressPanel({
     );
   };
 
+  const clearHoverExpandTimer = () => {
+    if (hoverExpandTimerRef.current !== null) {
+      window.clearTimeout(hoverExpandTimerRef.current);
+      hoverExpandTimerRef.current = null;
+    }
+    hoverExpandTargetRef.current = '';
+  };
+
+  const clearDragState = () => {
+    clearHoverExpandTimer();
+    setDraggingTopicId('');
+    setDropIndicator(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverExpandTimerRef.current !== null) {
+        window.clearTimeout(hoverExpandTimerRef.current);
+      }
+    };
+  }, []);
+
+  const canDropIntoTopic = (sourceId: string, targetId: string): boolean => {
+    if (!sourceId || !targetId || sourceId === targetId) return false;
+    const sourceTp = formalTopicById.get(sourceId);
+    const targetTp = formalTopicById.get(targetId);
+    if (!sourceTp || !targetTp) return false;
+    // Target must be top-level (enforce 2-level hierarchy)
+    if (targetTp.parentId && formalTopicById.has(targetTp.parentId)) return false;
+    // Already inside this parent folder: treat as internal reorder/no-op instead of into
+    if (sourceTp.parentId === targetId) return false;
+    // Source cannot already own child topics
+    if ((childrenByParentId.get(sourceId) ?? []).length > 0) return false;
+    return true;
+  };
+
+  const computeDropPosition = (
+    rect: DOMRect,
+    clientY: number,
+    allowInto: boolean,
+  ): TopicDropPosition => {
+    const offsetY = clientY - rect.top;
+    if (allowInto) {
+      const edgeBand = Math.min(44, Math.max(8, rect.height * 0.25));
+      if (offsetY < edgeBand) return 'before';
+      if (offsetY > rect.height - edgeBand) return 'after';
+      return 'into';
+    }
+    return offsetY < rect.height * 0.5 ? 'before' : 'after';
+  };
+
+  const resolvePinnedAfterMove = (
+    sourceTp: TopicDto,
+    orderedList: TopicDto[],
+    insertIdx: number,
+  ): boolean | undefined => {
+    const prevSibling = insertIdx > 0 ? orderedList[insertIdx - 1] : undefined;
+    const nextSibling = insertIdx < orderedList.length - 1 ? orderedList[insertIdx + 1] : undefined;
+    let nextPinned = sourceTp.pinned;
+    if (nextSibling?.pinned) {
+      nextPinned = true;
+    } else if (prevSibling && !prevSibling.pinned) {
+      nextPinned = false;
+    } else if (!sourceTp.pinned && prevSibling?.pinned && (!nextSibling || !nextSibling.pinned)) {
+      // Placed right after the last pinned item: keep unpinned unless dragged above a pinned one
+      nextPinned = false;
+    }
+    return nextPinned !== sourceTp.pinned ? nextPinned : undefined;
+  };
+
+  const executeTopicDrop = async (
+    sourceId: string,
+    targetId: string,
+    position: TopicDropPosition,
+    scope: TopicDragScope,
+  ) => {
+    clearDragState();
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const sourceTp = formalTopicById.get(sourceId);
+    const targetTp = formalTopicById.get(targetId);
+    if (!sourceTp || !targetTp) return;
+
+    const sourceHasChildren = (childrenByParentId.get(sourceId) ?? []).length > 0;
+
+    if (position === 'into') {
+      if (!canDropIntoTopic(sourceId, targetId)) return;
+      const existingVisibleChildren =
+        filteredTree.find((n) => n.parent.id === targetId)?.children ??
+        childrenByParentId.get(targetId) ??
+        [];
+      const nextChildIds = [
+        ...existingVisibleChildren.filter((c) => c.id !== sourceId).map((c) => c.id),
+        sourceId,
+      ];
+      setCollapsedParents((prev: Record<string, boolean>) => ({
+        ...prev,
+        [targetId]: false,
+      }));
+      await onReorderTopic({
+        topicId: sourceId,
+        parentId: targetId,
+        orderedIds: nextChildIds,
+      });
+      return;
+    }
+
+    // 'before' or 'after' relative to targetId
+    const targetParentId =
+      targetTp.parentId && formalTopicById.has(targetTp.parentId) ? targetTp.parentId : null;
+
+    if (scope === 'detail-children') {
+      const parentIdForChildren = targetParentId ?? sourceTp.parentId ?? null;
+      if (!parentIdForChildren) return;
+      const allSiblings = childrenByParentId.get(parentIdForChildren) ?? [];
+      const baseList = allSiblings.filter((c) => c.id !== sourceId);
+      const tIdx = baseList.findIndex((c) => c.id === targetId);
+      if (tIdx === -1) return;
+      const insertIdx = position === 'before' ? tIdx : tIdx + 1;
+      const nextList = [...baseList];
+      nextList.splice(insertIdx, 0, sourceTp);
+      const pinnedPatch = resolvePinnedAfterMove(sourceTp, nextList, insertIdx);
+      await onReorderTopic({
+        topicId: sourceId,
+        parentId: parentIdForChildren,
+        orderedIds: nextList.map((c) => c.id),
+        ...(pinnedPatch !== undefined ? { pinned: pinnedPatch } : {}),
+      });
+      return;
+    }
+
+    if (targetParentId) {
+      if (sourceHasChildren) {
+        setPanelError('带有子需求的父事项不支持直接拖入其他文件夹内，请先移出子需求');
+        return;
+      }
+      const visibleSiblings =
+        filteredTree.find((n) => n.parent.id === targetParentId)?.children ??
+        childrenByParentId.get(targetParentId) ??
+        [];
+      const baseList = visibleSiblings.filter((c) => c.id !== sourceId);
+      const tIdx = baseList.findIndex((c) => c.id === targetId);
+      if (tIdx === -1) return;
+      const insertIdx = position === 'before' ? tIdx : tIdx + 1;
+      const nextList = [...baseList];
+      nextList.splice(insertIdx, 0, sourceTp);
+      const pinnedPatch = resolvePinnedAfterMove(sourceTp, nextList, insertIdx);
+      setCollapsedParents((prev: Record<string, boolean>) => ({
+        ...prev,
+        [targetParentId]: false,
+      }));
+      await onReorderTopic({
+        topicId: sourceId,
+        parentId: targetParentId,
+        orderedIds: nextList.map((c) => c.id),
+        ...(pinnedPatch !== undefined ? { pinned: pinnedPatch } : {}),
+      });
+      return;
+    }
+
+    // Target is top-level
+    const visibleRoots = filteredTree.map((n) => n.parent).filter((p) => p.id !== sourceId);
+    const tIdx = visibleRoots.findIndex((p) => p.id === targetId);
+    if (tIdx === -1) return;
+    const insertIdx = position === 'before' ? tIdx : tIdx + 1;
+    const nextList = [...visibleRoots];
+    nextList.splice(insertIdx, 0, sourceTp);
+    const pinnedPatch = resolvePinnedAfterMove(sourceTp, nextList, insertIdx);
+    await onReorderTopic({
+      topicId: sourceId,
+      parentId: null,
+      orderedIds: nextList.map((p) => p.id),
+      ...(pinnedPatch !== undefined ? { pinned: pinnedPatch } : {}),
+    });
+  };
+
+  const handleMoveTopicByOffset = async (
+    list: TopicDto[],
+    index: number,
+    delta: -1 | 1,
+    parentId: string | null,
+  ) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= list.length) return;
+    const movedTopic = list[index];
+    const nextList = [...list];
+    nextList.splice(index, 1);
+    nextList.splice(nextIndex, 0, movedTopic);
+    const pinnedPatch = resolvePinnedAfterMove(movedTopic, nextList, nextIndex);
+    await onReorderTopic({
+      topicId: movedTopic.id,
+      parentId,
+      orderedIds: nextList.map((t) => t.id),
+      ...(pinnedPatch !== undefined ? { pinned: pinnedPatch } : {}),
+    });
+  };
+
+  const handleTopicDragStart = (e: React.DragEvent<HTMLElement>, topicId: string) => {
+    const el = e.target as HTMLElement | null;
+    if (
+      el &&
+      el.closest('input, textarea, select, option, a, button:not([data-drag-trigger="true"]), [data-no-drag="true"]')
+    ) {
+      e.preventDefault();
+      return;
+    }
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('text/plain', topicId);
+    } catch {
+      // Ignore synthetic drag environments
+    }
+    setDraggingTopicId(topicId);
+  };
+
+  const handleTopicDragOver = (
+    e: React.DragEvent<HTMLElement>,
+    targetTp: TopicDto,
+    scope: TopicDragScope,
+  ) => {
+    if (!draggingTopicId || draggingTopicId === targetTp.id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const allowInto = scope !== 'detail-children' && canDropIntoTopic(draggingTopicId, targetTp.id);
+    const position = computeDropPosition(
+      e.currentTarget.getBoundingClientRect(),
+      e.clientY,
+      allowInto,
+    );
+
+    if (
+      scope === 'split' &&
+      position === 'into' &&
+      (childrenByParentId.get(targetTp.id) ?? []).length > 0 &&
+      collapsedParents[targetTp.id]
+    ) {
+      if (hoverExpandTargetRef.current !== targetTp.id) {
+        clearHoverExpandTimer();
+        hoverExpandTargetRef.current = targetTp.id;
+        hoverExpandTimerRef.current = window.setTimeout(() => {
+          setCollapsedParents((prev: Record<string, boolean>) => ({
+            ...prev,
+            [targetTp.id]: false,
+          }));
+          hoverExpandTimerRef.current = null;
+          hoverExpandTargetRef.current = '';
+        }, 450);
+      }
+    } else if (hoverExpandTargetRef.current === targetTp.id) {
+      clearHoverExpandTimer();
+    }
+
+    setDropIndicator((prev) =>
+      prev &&
+      prev.targetId === targetTp.id &&
+      prev.position === position &&
+      prev.scope === scope
+        ? prev
+        : { targetId: targetTp.id, position, scope },
+    );
+  };
+
+  const handleTopicDrop = (
+    e: React.DragEvent<HTMLElement>,
+    targetTp: TopicDto,
+    scope: TopicDragScope,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sourceId =
+      draggingTopicId ||
+      (() => {
+        try {
+          return e.dataTransfer.getData('text/plain');
+        } catch {
+          return '';
+        }
+      })();
+    if (!sourceId || sourceId === targetTp.id) {
+      clearDragState();
+      return;
+    }
+    const allowInto = scope !== 'detail-children' && canDropIntoTopic(sourceId, targetTp.id);
+    const position =
+      dropIndicator?.targetId === targetTp.id && dropIndicator.scope === scope
+        ? dropIndicator.position
+        : computeDropPosition(e.currentTarget.getBoundingClientRect(), e.clientY, allowInto);
+    void executeTopicDrop(sourceId, targetTp.id, position, scope);
+  };
+
+  const renderDropOverlay = (
+    topicId: string,
+    scope: TopicDragScope,
+  ): React.ReactNode => {
+    if (!dropIndicator || dropIndicator.targetId !== topicId || dropIndicator.scope !== scope) {
+      return null;
+    }
+    if (dropIndicator.position === 'before') {
+      return (
+        <div className="pointer-events-none absolute -top-[2px] right-1 left-1 z-20 h-[2px] rounded-full bg-[#2563EB]">
+          <span className="absolute -top-[3px] -left-1 h-2 w-2 rounded-full bg-[#2563EB]" />
+        </div>
+      );
+    }
+    if (dropIndicator.position === 'after') {
+      return (
+        <div className="pointer-events-none absolute right-1 -bottom-[2px] left-1 z-20 h-[2px] rounded-full bg-[#2563EB]">
+          <span className="absolute -top-[3px] -left-1 h-2 w-2 rounded-full bg-[#2563EB]" />
+        </div>
+      );
+    }
+    return (
+      <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-end rounded-lg pr-2.5 ring-2 ring-[#2563EB] bg-[#EFF6FF]/45">
+        <span className="rounded bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+          放入子文件夹
+        </span>
+      </div>
+    );
+  };
+
   const renderTopicDetail = (tp: TopicDto, hideHeaderInCard = false, inCardMode = false) => {
     const tpParent: TopicDto | undefined = tp.parentId ? formalTopicById.get(tp.parentId) : undefined;
     const tpChildren: TopicDto[] = childrenByParentId.get(tp.id) ?? [];
@@ -1312,7 +1655,7 @@ export default function TopicProgressPanel({
               </div>
             ) : (
               <div className="space-y-2">
-                {tpChildren.map((child: TopicDto) => {
+                {tpChildren.map((child: TopicDto, childIdx: number) => {
                   const childMeta = statusMeta(child.status);
                   const childTodosCount = (activeTodosByTopic.get(child.id) ?? []).length;
                   const latestChildLog = child.logs[0]?.content || child.summary;
@@ -1321,16 +1664,40 @@ export default function TopicProgressPanel({
                   const isMergingChild = mergingTopicId === child.id;
                   const isDeletingChild = deletingTopicId === child.id;
                   const otherChildTopics = formalTopics.filter((x: TopicDto) => x.id !== child.id);
+                  const canDragChild = !isEditingChild && !isMergingChild && !isDeletingChild;
 
                   return (
                     <div
                       key={child.id}
-                      className={`rounded-md border bg-white transition ${
+                      draggable={canDragChild}
+                      onDragStart={(e: React.DragEvent<HTMLDivElement>) =>
+                        handleTopicDragStart(e, child.id)
+                      }
+                      onDragOver={(e: React.DragEvent<HTMLDivElement>) =>
+                        handleTopicDragOver(e, child, 'detail-children')
+                      }
+                      onDragLeave={(e: React.DragEvent<HTMLDivElement>) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDropIndicator((prev) =>
+                            prev?.targetId === child.id && prev.scope === 'detail-children'
+                              ? null
+                              : prev,
+                          );
+                        }
+                      }}
+                      onDrop={(e: React.DragEvent<HTMLDivElement>) =>
+                        handleTopicDrop(e, child, 'detail-children')
+                      }
+                      onDragEnd={clearDragState}
+                      className={`group/child relative rounded-md border bg-white transition ${
+                        draggingTopicId === child.id ? 'opacity-45' : ''
+                      } ${
                         isChildExpanded
                           ? 'border-[#BFDBFE] shadow-xs'
                           : 'border-[#E2E8F0] hover:border-[#BFDBFE] hover:bg-[#EFF6FF]/40'
                       }`}
                     >
+                      {renderDropOverlay(child.id, 'detail-children')}
                       <div
                         onClick={() =>
                           inCardMode ? toggleExpandCard(child.id) : openMobileTopicDetail(child.id)
@@ -1339,6 +1706,14 @@ export default function TopicProgressPanel({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {canDragChild ? (
+                              <span
+                                title="上下拖拽调整子需求顺序"
+                                className="hidden shrink-0 cursor-grab text-[#CBD5E1] transition group-hover/child:text-[#64748B] lg:inline-flex"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </span>
+                            ) : null}
                             {inCardMode ? (
                               isChildExpanded ? (
                                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
@@ -1460,6 +1835,32 @@ export default function TopicProgressPanel({
                               {formatShortDate(child.lastActivityDate)}
                             </span>
                           )}
+                          {tpChildren.length > 1 ? (
+                            <div className="inline-flex items-center gap-0.5 lg:hidden">
+                              <button
+                                type="button"
+                                disabled={childIdx === 0}
+                                aria-label="上移子需求"
+                                onClick={() =>
+                                  void handleMoveTopicByOffset(tpChildren, childIdx, -1, tp.id)
+                                }
+                                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] disabled:opacity-35"
+                              >
+                                <ArrowUp className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={childIdx === tpChildren.length - 1}
+                                aria-label="下移子需求"
+                                onClick={() =>
+                                  void handleMoveTopicByOffset(tpChildren, childIdx, 1, tp.id)
+                                }
+                                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] disabled:opacity-35"
+                              >
+                                <ArrowDown className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => void handleMoveTopicParent(child.id, null)}
@@ -2141,6 +2542,22 @@ export default function TopicProgressPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Mobile Sort Mode Toggle */}
+          {mobileView !== 'detail' && (filteredTree.length >= 2 || mobileSortMode) ? (
+            <button
+              type="button"
+              onClick={() => setMobileSortMode((v: boolean) => !v)}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition lg:hidden ${
+                mobileSortMode
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : 'border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9]'
+              }`}
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              {mobileSortMode ? '完成排序' : '排序'}
+            </button>
+          ) : null}
+
           {/* View Toggle (Desktop only) */}
           <div className="hidden rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 lg:inline-flex">
             <button
@@ -2381,7 +2798,19 @@ export default function TopicProgressPanel({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
+                {mobileSortMode ? (
+                  <div className="flex items-center justify-between rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-[11px] text-[#1D4ED8]">
+                    <span>排序模式：点击上下箭头调整顺序，或将单条事项移入文件夹</span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileSortMode(false)}
+                      className="shrink-0 cursor-pointer font-semibold underline"
+                    >
+                      完成
+                    </button>
+                  </div>
+                ) : null}
+                {filteredTree.map(({ parent: tp, children, allChildrenCount }, rootIdx: number) => {
                   const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
                   const childTodosTotal: number = (childrenByParentId.get(tp.id) ?? []).reduce(
                     (acc: number, c: TopicDto) => acc + (activeTodosByTopic.get(c.id)?.length ?? 0),
@@ -2390,13 +2819,21 @@ export default function TopicProgressPanel({
                   const totalTodosCount: number = tpTodos.length + childTodosTotal;
                   const meta = statusMeta(tp.status);
                   const isFolder: boolean = allChildrenCount > 0;
+                  const visibleRootTopics = filteredTree.map((n) => n.parent);
+                  const availableParentTargets = !isFolder
+                    ? topLevelTopics.filter((p) => p.id !== tp.id)
+                    : [];
                   return (
                     <div
                       key={tp.id}
-                      onClick={() => openMobileTopicDetail(tp.id)}
-                      className={`cursor-pointer rounded-xl border border-[#E2E8F0] bg-white p-3.5 transition active:bg-[#F8FAFC] ${
-                        tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                      }`}
+                      onClick={() => {
+                        if (!mobileSortMode) {
+                          openMobileTopicDetail(tp.id);
+                        }
+                      }}
+                      className={`rounded-xl border border-[#E2E8F0] bg-white p-3.5 transition ${
+                        mobileSortMode ? '' : 'cursor-pointer active:bg-[#F8FAFC]'
+                      } ${tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''}`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -2415,8 +2852,84 @@ export default function TopicProgressPanel({
                             <Pin className="h-3 w-3 shrink-0 fill-[#2563EB] text-[#2563EB]" />
                           ) : null}
                         </div>
-                        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#94A3B8]" />
+                        {mobileSortMode ? (
+                          <div
+                            onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
+                            className="flex shrink-0 items-center gap-1"
+                          >
+                            <button
+                              type="button"
+                              disabled={rootIdx === 0}
+                              aria-label="上移事项"
+                              onClick={() =>
+                                void handleMoveTopicByOffset(
+                                  visibleRootTopics,
+                                  rootIdx,
+                                  -1,
+                                  null,
+                                )
+                              }
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] disabled:opacity-35"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={rootIdx === visibleRootTopics.length - 1}
+                              aria-label="下移事项"
+                              onClick={() =>
+                                void handleMoveTopicByOffset(
+                                  visibleRootTopics,
+                                  rootIdx,
+                                  1,
+                                  null,
+                                )
+                              }
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] disabled:opacity-35"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#94A3B8]" />
+                        )}
                       </div>
+
+                      {mobileSortMode && availableParentTargets.length > 0 ? (
+                        <div
+                          onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
+                          className="mt-2 flex items-center gap-2 border-t border-[#F1F5F9] pt-2"
+                        >
+                          <select
+                            aria-label="移入文件夹"
+                            value=""
+                            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                              const targetPid = e.target.value;
+                              if (!targetPid) return;
+                              const existingChildren =
+                                filteredTree.find((n) => n.parent.id === targetPid)?.children ??
+                                childrenByParentId.get(targetPid) ??
+                                [];
+                              void onReorderTopic({
+                                topicId: tp.id,
+                                parentId: targetPid,
+                                orderedIds: [
+                                  ...existingChildren.filter((c) => c.id !== tp.id).map((c) => c.id),
+                                  tp.id,
+                                ],
+                              });
+                            }}
+                            className="h-7 w-full rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2 text-xs text-[#334155] outline-none focus:border-[#2563EB]"
+                          >
+                            <option value="">移入其他事项作为子需求...</option>
+                            {availableParentTargets.map((pt: TopicDto) => (
+                              <option key={pt.id} value={pt.id}>
+                                移入：{pt.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : null}
 
                       {tp.summary ? (
                         <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-xs leading-relaxed text-[#64748B]">
@@ -2483,20 +2996,48 @@ export default function TopicProgressPanel({
                     return (
                       <div key={tp.id}>
                         <div
+                          draggable
+                          onDragStart={(e: React.DragEvent<HTMLDivElement>) =>
+                            handleTopicDragStart(e, tp.id)
+                          }
+                          onDragOver={(e: React.DragEvent<HTMLDivElement>) =>
+                            handleTopicDragOver(e, tp, 'split')
+                          }
+                          onDragLeave={(e: React.DragEvent<HTMLDivElement>) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              if (hoverExpandTargetRef.current === tp.id) {
+                                clearHoverExpandTimer();
+                              }
+                              setDropIndicator((prev) =>
+                                prev?.targetId === tp.id && prev.scope === 'split' ? null : prev,
+                              );
+                            }
+                          }}
+                          onDrop={(e: React.DragEvent<HTMLDivElement>) =>
+                            handleTopicDrop(e, tp, 'split')
+                          }
+                          onDragEnd={clearDragState}
                           onClick={() => {
                             prevExternalIdRef.current = tp.id;
                             onSelectTopicId(tp.id);
                           }}
-                          className={`w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
-                            tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                          } ${
+                          className={`group/split-row relative w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
+                            draggingTopicId === tp.id ? 'opacity-45' : ''
+                          } ${tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                             selected
                               ? 'border-[#2563EB] bg-[#EFF6FF]/60'
                               : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
                           }`}
                         >
+                          {renderDropOverlay(tp.id, 'split')}
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex min-w-0 flex-1 items-center gap-1">
+                              <span
+                                title="拖拽调整顺序或放入文件夹"
+                                className="-ml-1 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-row:opacity-100 hover:text-[#64748B]"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </span>
                               {isFolder ? (
                                 <button
                                   type="button"
@@ -2578,20 +3119,47 @@ export default function TopicProgressPanel({
                               return (
                                 <div
                                   key={child.id}
+                                  draggable
+                                  onDragStart={(e: React.DragEvent<HTMLDivElement>) =>
+                                    handleTopicDragStart(e, child.id)
+                                  }
+                                  onDragOver={(e: React.DragEvent<HTMLDivElement>) =>
+                                    handleTopicDragOver(e, child, 'split')
+                                  }
+                                  onDragLeave={(e: React.DragEvent<HTMLDivElement>) => {
+                                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                      setDropIndicator((prev) =>
+                                        prev?.targetId === child.id && prev.scope === 'split'
+                                          ? null
+                                          : prev,
+                                      );
+                                    }
+                                  }}
+                                  onDrop={(e: React.DragEvent<HTMLDivElement>) =>
+                                    handleTopicDrop(e, child, 'split')
+                                  }
+                                  onDragEnd={clearDragState}
                                   onClick={() => {
                                     prevExternalIdRef.current = child.id;
                                     onSelectTopicId(child.id);
                                   }}
-                                  className={`w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
-                                    child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                                  } ${
+                                  className={`group/split-child relative w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
+                                    draggingTopicId === child.id ? 'opacity-45' : ''
+                                  } ${child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                                     childSelected
                                       ? 'border-[#2563EB] bg-[#EFF6FF]/60'
                                       : 'border-transparent bg-[#F8FAFC]/60 hover:bg-[#F1F5F9]'
                                   }`}
                                 >
+                                  {renderDropOverlay(child.id, 'split')}
                                   <div className="flex items-center justify-between gap-1.5">
                                     <div className="flex min-w-0 flex-1 items-center gap-1">
+                                      <span
+                                        title="拖拽调整子需求顺序或移出文件夹"
+                                        className="-ml-0.5 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-child:opacity-100 hover:text-[#64748B]"
+                                      >
+                                        <GripVertical className="h-3 w-3" />
+                                      </span>
                                       <span
                                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
                                       />
@@ -2683,20 +3251,73 @@ export default function TopicProgressPanel({
                     const isEditingCard = editingTopicId === cardTp.id;
                     const isMergingCard = mergingTopicId === cardTp.id;
                     const isDeletingCard = deletingTopicId === cardTp.id;
+                    const canDragCard =
+                      !isChildCard && !isEditingCard && !isMergingCard && !isDeletingCard;
 
                     return (
                       <div
                         key={cardTp.id}
-                        className={`min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
-                          cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''
-                        } ${isChildCard ? 'bg-[#F8FAFC]/50' : ''}`}
+                        draggable={canDragCard}
+                        onDragStart={
+                          canDragCard
+                            ? (e: React.DragEvent<HTMLDivElement>) =>
+                                handleTopicDragStart(e, cardTp.id)
+                            : undefined
+                        }
+                        onDragOver={
+                          canDragCard
+                            ? (e: React.DragEvent<HTMLDivElement>) =>
+                                handleTopicDragOver(e, cardTp, 'card')
+                            : undefined
+                        }
+                        onDragLeave={
+                          canDragCard
+                            ? (e: React.DragEvent<HTMLDivElement>) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                  setDropIndicator((prev) =>
+                                    prev?.targetId === cardTp.id && prev.scope === 'card'
+                                      ? null
+                                      : prev,
+                                  );
+                                }
+                              }
+                            : undefined
+                        }
+                        onDrop={
+                          canDragCard
+                            ? (e: React.DragEvent<HTMLDivElement>) =>
+                                handleTopicDrop(e, cardTp, 'card')
+                            : undefined
+                        }
+                        onDragEnd={canDragCard ? clearDragState : undefined}
+                        className={`group/card relative min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-4 transition hover:border-[#CBD5E1] ${
+                          draggingTopicId === cardTp.id ? 'opacity-45' : ''
+                        } ${cardTp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
+                          isChildCard ? 'bg-[#F8FAFC]/50' : ''
+                        }`}
                       >
+                        {canDragCard ? renderDropOverlay(cardTp.id, 'card') : null}
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
+                          <div
+                            role="button"
+                            tabIndex={0}
                             onClick={() => toggleExpandCard(cardTp.id)}
+                            onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleExpandCard(cardTp.id);
+                              }
+                            }}
                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
                           >
+                            {canDragCard ? (
+                              <span
+                                title="拖拽排序或拖入其他卡片作为子需求"
+                                className="-ml-1 shrink-0 cursor-grab text-[#CBD5E1] transition group-hover/card:text-[#64748B]"
+                              >
+                                <GripVertical className="h-4 w-4" />
+                              </span>
+                            ) : null}
                             <span className="shrink-0 text-[#64748B]">
                               {cardExpanded ? (
                                 <ChevronDown className="h-4 w-4" />
@@ -2739,7 +3360,7 @@ export default function TopicProgressPanel({
                                 </>
                               ) : null}
                             </div>
-                          </button>
+                          </div>
 
                           <div className="flex max-w-full flex-wrap items-center gap-1.5">
                             <button

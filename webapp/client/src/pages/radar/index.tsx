@@ -24,6 +24,7 @@ import type {
   RadarImageRef,
   RadarItemDto,
   RadarPriority,
+  ReorderTopicRequest,
   SyncStatusDto,
   TopicContact,
   TopicDto,
@@ -1302,6 +1303,142 @@ export default function RadarPage() {
     await loadBoard(true);
   };
 
+  const handleReorderTopic = async (payload: ReorderTopicRequest) => {
+    const currentBoard = board;
+    if (!currentBoard) return;
+    const prevTopics = currentBoard.topics;
+    const targetTopic = prevTopics.find((t: TopicDto) => t.id === payload.topicId);
+    if (!targetTopic) return;
+
+    const oldParentId = targetTopic.parentId ?? null;
+    const nextParentId =
+      payload.parentId !== undefined ? payload.parentId : oldParentId;
+    const nextPinned =
+      typeof payload.pinned === 'boolean' ? payload.pinned : targetTopic.pinned;
+
+    setBoard((prev: BoardResponse | null) => {
+      if (!prev) return prev;
+      const updatedTopics = prev.topics.map((t: TopicDto) =>
+        t.id === payload.topicId
+          ? { ...t, parentId: nextParentId, pinned: nextPinned }
+          : t,
+      );
+
+      const formalIds = new Set(
+        updatedTopics
+          .filter((t: TopicDto) => t.status !== 'suggested')
+          .map((t: TopicDto) => t.id),
+      );
+      const getEffectiveParent = (t: TopicDto): string | null =>
+        t.parentId && formalIds.has(t.parentId) ? t.parentId : null;
+
+      const bucketTopics = updatedTopics.filter(
+        (t: TopicDto) =>
+          t.status !== 'suggested' && getEffectiveParent(t) === nextParentId,
+      );
+      const bucketMap = new Map<string, TopicDto>(
+        bucketTopics.map((t: TopicDto) => [t.id, t]),
+      );
+
+      const cleanOrdered = Array.from(
+        new Set(payload.orderedIds.filter((id: string) => bucketMap.has(id))),
+      );
+      if (bucketMap.has(payload.topicId) && !cleanOrdered.includes(payload.topicId)) {
+        cleanOrdered.push(payload.topicId);
+      }
+
+      const movedAcrossBucket = oldParentId !== nextParentId;
+      const baseIds = bucketTopics
+        .filter((t: TopicDto) => !movedAcrossBucket || t.id !== payload.topicId)
+        .map((t: TopicDto) => t.id);
+
+      const cleanWithoutMoved = movedAcrossBucket
+        ? cleanOrdered.filter((id: string) => id !== payload.topicId)
+        : cleanOrdered;
+      const replaceSet = new Set<string>(cleanWithoutMoved);
+      let cursor = 0;
+      const mergedIds: string[] = baseIds.map((id: string) =>
+        replaceSet.has(id) ? cleanWithoutMoved[cursor++] : id,
+      );
+      for (const extraId of cleanWithoutMoved) {
+        if (!mergedIds.includes(extraId)) {
+          mergedIds.push(extraId);
+        }
+      }
+      if (!mergedIds.includes(payload.topicId) && bucketMap.has(payload.topicId)) {
+        const movedIdx = cleanOrdered.indexOf(payload.topicId);
+        let inserted = false;
+        for (let i = movedIdx - 1; i >= 0; i -= 1) {
+          const pos = mergedIds.indexOf(cleanOrdered[i]);
+          if (pos !== -1) {
+            mergedIds.splice(pos + 1, 0, payload.topicId);
+            inserted = true;
+            break;
+          }
+        }
+        if (!inserted) {
+          for (let i = movedIdx + 1; i < cleanOrdered.length; i += 1) {
+            const pos = mergedIds.indexOf(cleanOrdered[i]);
+            if (pos !== -1) {
+              mergedIds.splice(pos, 0, payload.topicId);
+              inserted = true;
+              break;
+            }
+          }
+        }
+        if (!inserted) {
+          mergedIds.push(payload.topicId);
+        }
+      }
+
+      // Sort mergedIds so pinned stays ahead inside the array cleanly matching UI expectation
+      const pinnedMerged = mergedIds.filter((id: string) => bucketMap.get(id)?.pinned);
+      const unpinnedMerged = mergedIds.filter((id: string) => !bucketMap.get(id)?.pinned);
+      const finalBucketTopics = [...pinnedMerged, ...unpinnedMerged]
+        .map((id: string) => bucketMap.get(id))
+        .filter((t): t is TopicDto => Boolean(t));
+
+      const bucketIdSet = new Set<string>(finalBucketTopics.map((t: TopicDto) => t.id));
+      let outCursor = 0;
+      const reorderedTopics: TopicDto[] = [];
+      let insertedMovedPlaceholder = false;
+      for (const item of updatedTopics) {
+        if (bucketIdSet.has(item.id)) {
+          if (outCursor < finalBucketTopics.length) {
+            reorderedTopics.push(finalBucketTopics[outCursor++]);
+          }
+          if (item.id === payload.topicId) {
+            insertedMovedPlaceholder = true;
+          }
+        } else {
+          reorderedTopics.push(item);
+        }
+      }
+      while (outCursor < finalBucketTopics.length) {
+        reorderedTopics.push(finalBucketTopics[outCursor++]);
+      }
+      if (!insertedMovedPlaceholder && !reorderedTopics.some((t) => t.id === payload.topicId)) {
+        const movedTopic = bucketMap.get(payload.topicId);
+        if (movedTopic) reorderedTopics.push(movedTopic);
+      }
+
+      return {
+        ...prev,
+        topics: reorderedTopics,
+      };
+    });
+
+    try {
+      await radarApi.reorderTopic(payload);
+    } catch (error) {
+      logger.error('保存事项排序失败', error);
+      setBoard((prev: BoardResponse | null) =>
+        prev ? { ...prev, topics: prevTopics } : prev,
+      );
+      toast.error('排序或目录变更保存失败，已恢复原位置');
+    }
+  };
+
   return (
     <div className="min-h-screen overflow-x-clip bg-[#F8FAFC] pb-24 text-[#1E293B] antialiased">
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
@@ -1569,6 +1706,7 @@ export default function RadarPage() {
             onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
             onOpenSuggestModal={() => setShowSuggestModal(true)}
             onTogglePinTopic={handleTogglePinTopic}
+            onReorderTopic={handleReorderTopic}
             toLingxiUrl={toLingxiUrl}
             shouldOpenBlank={shouldOpenBlank}
           />

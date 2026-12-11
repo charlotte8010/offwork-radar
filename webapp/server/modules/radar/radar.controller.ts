@@ -21,6 +21,7 @@ import {
   FetchLlmModelsResponse,
   LlmConfigDto,
   RadarItemDto,
+  ReorderTopicResponse,
   SyncStatusDto,
   TestLlmConfigResponse,
   TopicDto,
@@ -36,6 +37,7 @@ import {
   FetchLlmModelsDto,
   MergeTopicDto,
   RenameCategoryDto,
+  ReorderTopicDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
   StartTopicScanDto,
@@ -148,6 +150,12 @@ export class RadarController {
   @Post('topics')
   async createTopic(@Body() dto: CreateTopicDto): Promise<TopicDto> {
     return this.radarService.createTopic(dto);
+  }
+
+  @NeedLogin()
+  @Post('topics/reorder')
+  async reorderTopic(@Body() dto: ReorderTopicDto): Promise<ReorderTopicResponse> {
+    return this.radarService.reorderTopic(dto);
   }
 
   @NeedLogin()

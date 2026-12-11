@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -29,6 +30,7 @@ import {
   RADAR_SECTIONS,
   RadarImageRef,
   RenameCategoryRequest,
+  ReorderTopicRequest,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
   StartTopicScanRequest,
@@ -415,6 +417,28 @@ export class UpdateTopicDto implements UpdateTopicRequest {
 export class MergeTopicDto implements MergeTopicRequest {
   @IsUUID()
   targetTopicId!: string;
+}
+
+export class ReorderTopicDto implements ReorderTopicRequest {
+  @IsUUID()
+  topicId!: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  parentId?: string | null;
+
+  @IsArray()
+  @ArrayMaxSize(300)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  orderedIds!: string[];
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  pinned?: boolean;
 }
 
 export class CreateTopicLogDto implements CreateTopicLogRequest {
