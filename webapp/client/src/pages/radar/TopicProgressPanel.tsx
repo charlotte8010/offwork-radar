@@ -73,6 +73,7 @@ interface TopicProgressPanelProps {
   onOpenSuggestModal: () => void;
   onTogglePinTopic: (topic: TopicDto) => Promise<void>;
   onReorderTopic: (payload: ReorderTopicRequest) => Promise<void>;
+  onViewModeChange?: (mode: TopicViewMode) => void;
   toLingxiUrl: (url: string) => string;
   shouldOpenBlank: (rawUrl: string) => boolean;
 }
@@ -148,6 +149,7 @@ export default function TopicProgressPanel({
   onOpenSuggestModal,
   onTogglePinTopic,
   onReorderTopic,
+  onViewModeChange,
   toLingxiUrl,
   shouldOpenBlank,
 }: TopicProgressPanelProps) {
@@ -179,6 +181,7 @@ export default function TopicProgressPanel({
 
   // View & mobile drilldown state
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
+  const splitListScrollRef = useRef<HTMLDivElement | null>(null);
   const splitDetailScrollRef = useRef<HTMLDivElement | null>(null);
   // Parent-child folder state
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
@@ -226,11 +229,16 @@ export default function TopicProgressPanel({
   const [mobileSortMode, setMobileSortMode] = useState<boolean>(false);
   const hoverExpandTimerRef = useRef<number | null>(null);
   const hoverExpandTargetRef = useRef<string>('');
+  const draggingScopeRef = useRef<TopicDragScope>('split');
+  const autoScrollVelocityRef = useRef<number>(0);
+  const autoScrollTargetRef = useRef<HTMLElement | Window | null>(null);
+  const autoScrollRafRef = useRef<number | null>(null);
 
   const todayStr: string = getTodayCnDate();
 
   const handleChangeViewMode = (mode: TopicViewMode) => {
     setViewMode(mode);
+    onViewModeChange?.(mode);
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(VIEW_STORAGE_KEY, mode);
     }
@@ -808,8 +816,106 @@ export default function TopicProgressPanel({
     hoverExpandTargetRef.current = '';
   };
 
+  const stopAutoScroll = () => {
+    autoScrollVelocityRef.current = 0;
+    autoScrollTargetRef.current = null;
+    if (autoScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+  };
+
+  const getScrollTargetForDrag = (
+    scope: TopicDragScope,
+    clientX?: number,
+    clientY?: number,
+  ): HTMLElement | Window => {
+    if (scope === 'split') {
+      return splitListScrollRef.current ?? window;
+    }
+    if (scope === 'detail-children') {
+      const detailEl = splitDetailScrollRef.current;
+      if (detailEl && detailEl.scrollHeight > detailEl.clientHeight + 2) {
+        return detailEl;
+      }
+      return window;
+    }
+    if (clientX !== undefined && clientY !== undefined) {
+      const listEl = splitListScrollRef.current;
+      if (listEl) {
+        const r = listEl.getBoundingClientRect();
+        if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+          return listEl;
+        }
+      }
+    }
+    return window;
+  };
+
+  const startAutoScrollLoopIfNeeded = () => {
+    if (autoScrollRafRef.current !== null || autoScrollVelocityRef.current === 0) return;
+    const step = () => {
+      const v = autoScrollVelocityRef.current;
+      const target = autoScrollTargetRef.current;
+      if (v === 0 || !target) {
+        autoScrollRafRef.current = null;
+        return;
+      }
+      if (target === window) {
+        window.scrollBy(0, v);
+      } else if (target instanceof HTMLElement) {
+        target.scrollTop += v;
+      }
+      autoScrollRafRef.current = window.requestAnimationFrame(step);
+    };
+    autoScrollRafRef.current = window.requestAnimationFrame(step);
+  };
+
+  const updateDragAutoScroll = (
+    clientY: number,
+    scope: TopicDragScope,
+    clientX?: number,
+  ) => {
+    const target = getScrollTargetForDrag(scope, clientX, clientY);
+    let topEdge = 0;
+    let bottomEdge = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const zone = target === window ? 76 : 64;
+
+    if (target instanceof HTMLElement) {
+      const rect = target.getBoundingClientRect();
+      if (
+        clientX !== undefined &&
+        scope === 'split' &&
+        (clientX < rect.left - 36 || clientX > rect.right + 36)
+      ) {
+        stopAutoScroll();
+        return;
+      }
+      topEdge = rect.top;
+      bottomEdge = rect.bottom;
+    }
+
+    let velocity = 0;
+    if (clientY < topEdge + zone) {
+      const ratio = Math.min(1, Math.max(0, (topEdge + zone - clientY) / zone));
+      velocity = -(4 + ratio * 14);
+    } else if (clientY > bottomEdge - zone) {
+      const ratio = Math.min(1, Math.max(0, (clientY - (bottomEdge - zone)) / zone));
+      velocity = 4 + ratio * 14;
+    }
+
+    if (velocity === 0) {
+      stopAutoScroll();
+      return;
+    }
+    autoScrollVelocityRef.current = velocity;
+    autoScrollTargetRef.current = target;
+    startAutoScrollLoopIfNeeded();
+  };
+
   const clearDragState = () => {
     clearHoverExpandTimer();
+    stopAutoScroll();
     setDraggingTopicId('');
     setDropIndicator(null);
   };
@@ -819,8 +925,79 @@ export default function TopicProgressPanel({
       if (hoverExpandTimerRef.current !== null) {
         window.clearTimeout(hoverExpandTimerRef.current);
       }
+      if (autoScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(autoScrollRafRef.current);
+      }
     };
   }, []);
+
+  // Enable wheel scrolling & edge auto-scroll seamlessly during native HTML5 drag
+  useEffect(() => {
+    if (!draggingTopicId) return;
+
+    const handleDragWheel = (e: WheelEvent) => {
+      const listEl = splitListScrollRef.current;
+      const detailEl = splitDetailScrollRef.current;
+      let target: HTMLElement | Window | null = null;
+
+      if (listEl) {
+        const r = listEl.getBoundingClientRect();
+        if (
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom &&
+          listEl.scrollHeight > listEl.clientHeight + 2
+        ) {
+          target = listEl;
+        }
+      }
+      if (!target && detailEl) {
+        const r = detailEl.getBoundingClientRect();
+        if (
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom &&
+          detailEl.scrollHeight > detailEl.clientHeight + 2
+        ) {
+          target = detailEl;
+        }
+      }
+      if (!target) {
+        target = getScrollTargetForDrag(draggingScopeRef.current, e.clientX, e.clientY);
+      }
+
+      if (target === window) {
+        e.preventDefault();
+        window.scrollBy(0, e.deltaY);
+      } else if (target instanceof HTMLElement && target.scrollHeight > target.clientHeight + 2) {
+        e.preventDefault();
+        target.scrollTop += e.deltaY;
+      }
+    };
+
+    const handleGlobalDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      updateDragAutoScroll(e.clientY, draggingScopeRef.current, e.clientX);
+    };
+
+    const handleGlobalDragEnd = () => {
+      clearDragState();
+    };
+
+    window.addEventListener('wheel', handleDragWheel, { passive: false, capture: true });
+    window.addEventListener('dragover', handleGlobalDragOver);
+    window.addEventListener('dragend', handleGlobalDragEnd);
+    window.addEventListener('drop', handleGlobalDragEnd);
+    return () => {
+      window.removeEventListener('wheel', handleDragWheel, true);
+      window.removeEventListener('dragover', handleGlobalDragOver);
+      window.removeEventListener('dragend', handleGlobalDragEnd);
+      window.removeEventListener('drop', handleGlobalDragEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingTopicId]);
 
   const canDropIntoTopic = (sourceId: string, targetId: string): boolean => {
     if (!sourceId || !targetId || sourceId === targetId) return false;
@@ -996,7 +1173,11 @@ export default function TopicProgressPanel({
     });
   };
 
-  const handleTopicDragStart = (e: React.DragEvent<HTMLElement>, topicId: string) => {
+  const handleTopicDragStart = (
+    e: React.DragEvent<HTMLElement>,
+    topicId: string,
+    scope: TopicDragScope = 'split',
+  ) => {
     const el = e.target as HTMLElement | null;
     if (
       el &&
@@ -1012,6 +1193,7 @@ export default function TopicProgressPanel({
     } catch {
       // Ignore synthetic drag environments
     }
+    draggingScopeRef.current = scope;
     setDraggingTopicId(topicId);
   };
 
@@ -1024,6 +1206,7 @@ export default function TopicProgressPanel({
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
+    updateDragAutoScroll(e.clientY, scope, e.clientX);
     const allowInto = scope !== 'detail-children' && canDropIntoTopic(draggingTopicId, targetTp.id);
     const position = computeDropPosition(
       e.currentTarget.getBoundingClientRect(),
@@ -1673,7 +1856,7 @@ export default function TopicProgressPanel({
                       key={child.id}
                       draggable={canDragChild}
                       onDragStart={(e: React.DragEvent<HTMLDivElement>) =>
-                        handleTopicDragStart(e, child.id)
+                        handleTopicDragStart(e, child.id, 'detail-children')
                       }
                       onDragOver={(e: React.DragEvent<HTMLDivElement>) =>
                         handleTopicDragOver(e, child, 'detail-children')
@@ -2489,9 +2672,15 @@ export default function TopicProgressPanel({
   };
 
   return (
-    <section className="min-w-0 space-y-4">
+    <section
+      className={`min-w-0 ${
+        viewMode === 'split'
+          ? 'space-y-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:gap-2.5 lg:space-y-0'
+          : 'space-y-4'
+      }`}
+    >
       {panelError ? (
-        <div className="flex items-center justify-between rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-xs text-[#DC2626]">
+        <div className="flex shrink-0 items-center justify-between rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-xs text-[#DC2626]">
           <span>{panelError}</span>
           <button type="button" onClick={() => setPanelError('')} className="cursor-pointer p-0.5">
             <X className="h-3.5 w-3.5" />
@@ -2503,7 +2692,7 @@ export default function TopicProgressPanel({
       <div
         className={`${
           mobileView === 'detail' ? 'hidden lg:flex' : 'flex'
-        } flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3`}
+        } shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 lg:px-3.5 lg:py-2`}
       >
         <div className="flex flex-wrap items-center gap-1.5">
           {(
@@ -2631,7 +2820,7 @@ export default function TopicProgressPanel({
         <div
           className={`${
             mobileView === 'detail' ? 'hidden lg:block' : ''
-          } space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs`}
+          } shrink-0 space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs lg:max-h-[42vh] lg:overflow-y-auto`}
         >
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
             <input
@@ -2990,11 +3179,23 @@ export default function TopicProgressPanel({
           </div>
 
           {/* Desktop View (Split or Cards) */}
-          <div className="hidden lg:block">
+          <div
+            className={`hidden ${
+              viewMode === 'split' ? 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col' : 'lg:block'
+            }`}
+          >
             {viewMode === 'split' ? (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-                {/* Left Directory */}
-                <div className="min-w-0 space-y-1.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2.5 lg:sticky lg:top-4 lg:col-span-4 lg:h-[calc(100vh-2rem)] lg:max-h-[calc(100vh-2rem)]">
+              <div className="lg:flex lg:min-h-0 lg:flex-1 lg:gap-3">
+                {/* Left Directory (Feishu-style compact tree + independent scroll) */}
+                <div
+                  ref={splitListScrollRef}
+                  onDragOver={(e: React.DragEvent<HTMLDivElement>) => {
+                    if (!draggingTopicId) return;
+                    e.preventDefault();
+                    updateDragAutoScroll(e.clientY, 'split', e.clientX);
+                  }}
+                  className="h-full min-h-0 w-[300px] shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2 xl:w-[320px]"
+                >
                   {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
                     const selected: boolean = activeSplitTopic?.id === tp.id;
                     const tpTodos: RadarItemDto[] = activeTodosByTopic.get(tp.id) ?? [];
@@ -3007,12 +3208,22 @@ export default function TopicProgressPanel({
                     const meta = statusMeta(tp.status);
                     const isCollapsed: boolean = Boolean(collapsedParents[tp.id]);
                     const isFolder: boolean = allChildrenCount > 0;
+                    const rowTooltip = [
+                      tp.name,
+                      `状态：${meta.label}`,
+                      tp.leadOwner ? `负责人：${tp.leadOwner}` : '',
+                      `剩 ${totalTodosCount} 项待办`,
+                      tp.lastActivityDate ? `更新：${formatShortDate(tp.lastActivityDate)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
                     return (
                       <div key={tp.id}>
                         <div
+                          title={rowTooltip}
                           draggable
                           onDragStart={(e: React.DragEvent<HTMLDivElement>) =>
-                            handleTopicDragStart(e, tp.id)
+                            handleTopicDragStart(e, tp.id, 'split')
                           }
                           onDragOver={(e: React.DragEvent<HTMLDivElement>) =>
                             handleTopicDragOver(e, tp, 'split')
@@ -3035,56 +3246,76 @@ export default function TopicProgressPanel({
                             prevExternalIdRef.current = tp.id;
                             onSelectTopicId(tp.id);
                           }}
-                          className={`group/split-row relative w-full cursor-pointer rounded-lg border px-3 py-2.5 text-left transition ${
+                          className={`group/split-row relative flex w-full cursor-pointer items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left transition ${
                             draggingTopicId === tp.id ? 'opacity-45' : ''
                           } ${tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                             selected
-                              ? 'border-[#2563EB] bg-[#EFF6FF]/60'
-                              : 'border-transparent bg-transparent hover:bg-[#F8FAFC]'
+                              ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                              : 'border-transparent bg-transparent hover:bg-[#F1F5F9]/80'
                           }`}
                         >
                           {renderDropOverlay(tp.id, 'split')}
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex min-w-0 flex-1 items-center gap-1">
-                              <span
-                                title="拖拽调整顺序或放入文件夹"
-                                className="-ml-1 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-row:opacity-100 hover:text-[#64748B]"
-                              >
-                                <GripVertical className="h-3.5 w-3.5" />
-                              </span>
-                              {isFolder ? (
-                                <button
-                                  type="button"
-                                  aria-label={isCollapsed ? '展开子需求' : '收起子需求'}
-                                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                                    e.stopPropagation();
-                                    toggleCollapseParent(tp.id);
-                                  }}
-                                  className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0]/70 hover:text-[#1E293B]"
-                                >
-                                  {isCollapsed ? (
-                                    <ChevronRight className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <ChevronDown className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              ) : null}
-                              {isFolder ? (
-                                isCollapsed ? (
-                                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
-                                ) : (
-                                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
-                                )
-                              ) : null}
-                              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1E293B]">
-                                {tp.name}
-                              </span>
-                            </div>
+                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                            <span
+                              title="拖拽调整顺序或放入文件夹"
+                              className="-ml-1 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-row:opacity-100 hover:text-[#64748B]"
+                            >
+                              <GripVertical className="h-3.5 w-3.5" />
+                            </span>
                             {isFolder ? (
-                              <span className="shrink-0 rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
+                              <button
+                                type="button"
+                                aria-label={isCollapsed ? '展开子需求' : '收起子需求'}
+                                onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                  e.stopPropagation();
+                                  toggleCollapseParent(tp.id);
+                                }}
+                                className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0]/70 hover:text-[#1E293B]"
+                              >
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            ) : (
+                              <span
+                                className={`mx-1 h-1.5 w-1.5 shrink-0 rounded-full ${meta.dotClass}`}
+                              />
+                            )}
+                            {isFolder ? (
+                              isCollapsed ? (
+                                <Folder className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                              ) : (
+                                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                              )
+                            ) : null}
+                            <span
+                              className={`min-w-0 flex-1 truncate text-xs ${
+                                selected
+                                  ? 'font-semibold text-[#1D4ED8]'
+                                  : isFolder
+                                    ? 'font-semibold text-[#1E293B]'
+                                    : 'font-medium text-[#1E293B]'
+                              }`}
+                            >
+                              {tp.name}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {isFolder ? (
+                              <span className="rounded bg-[#EEF2FF] px-1 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
                                 {children.length === allChildrenCount
-                                  ? `${allChildrenCount} 项`
+                                  ? allChildrenCount
                                   : `${children.length}/${allChildrenCount}`}
+                              </span>
+                            ) : null}
+                            {totalTodosCount > 0 ? (
+                              <span
+                                title={`剩 ${totalTodosCount} 项待办`}
+                                className="text-[10px] text-[#94A3B8] tabular-nums"
+                              >
+                                {totalTodosCount}
                               </span>
                             ) : null}
                             <button
@@ -3095,47 +3326,48 @@ export default function TopicProgressPanel({
                                 void onTogglePinTopic(tp);
                               }}
                               className={`shrink-0 cursor-pointer p-0.5 transition ${
-                                tp.pinned ? 'text-[#2563EB]' : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                                tp.pinned
+                                  ? 'text-[#2563EB]'
+                                  : 'text-[#CBD5E1] opacity-0 group-hover/split-row:opacity-100 hover:text-[#2563EB]'
                               }`}
                             >
                               <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
                             </button>
-                            <span
-                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
-                            >
-                              {meta.label}
-                            </span>
-                          </div>
-                          {tp.summary ? (
-                            <div className="mt-1 truncate text-[11px] text-[#64748B]">
-                              {tp.summary}
-                            </div>
-                          ) : null}
-                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#64748B] tabular-nums">
-                            <span className="min-w-0 truncate">
-                              {tp.leadOwner ? `负责人 ${tp.leadOwner} · ` : ''}
-                              {tp.contacts.length > 0 ? `沟通 ${tp.contacts.length} 人 · ` : ''}
-                              剩 {totalTodosCount} 项待办
-                            </span>
-                            <span className="shrink-0">
-                              更新 {formatShortDate(tp.lastActivityDate)}
-                            </span>
+                            {tp.status !== 'active' ? (
+                              <span
+                                className={`shrink-0 rounded border px-1 py-0 text-[10px] font-medium ${meta.badgeClass}`}
+                              >
+                                {meta.label}
+                              </span>
+                            ) : null}
                           </div>
                         </div>
 
                         {!isCollapsed && children.length > 0 ? (
-                          <div className="mt-1 ml-3.5 space-y-1 border-l border-[#E2E8F0] pl-2">
+                          <div className="mt-0.5 ml-3.5 space-y-0.5 border-l border-[#E2E8F0] pl-2">
                             {children.map((child: TopicDto) => {
                               const childSelected: boolean = activeSplitTopic?.id === child.id;
                               const childMeta = statusMeta(child.status);
                               const childTodos: RadarItemDto[] =
                                 activeTodosByTopic.get(child.id) ?? [];
+                              const childTooltip = [
+                                child.name,
+                                `状态：${childMeta.label}`,
+                                child.leadOwner ? `负责人：${child.leadOwner}` : '',
+                                `剩 ${childTodos.length} 项待办`,
+                                child.lastActivityDate
+                                  ? `更新：${formatShortDate(child.lastActivityDate)}`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ');
                               return (
                                 <div
                                   key={child.id}
+                                  title={childTooltip}
                                   draggable
                                   onDragStart={(e: React.DragEvent<HTMLDivElement>) =>
-                                    handleTopicDragStart(e, child.id)
+                                    handleTopicDragStart(e, child.id, 'split')
                                   }
                                   onDragOver={(e: React.DragEvent<HTMLDivElement>) =>
                                     handleTopicDragOver(e, child, 'split')
@@ -3157,30 +3389,44 @@ export default function TopicProgressPanel({
                                     prevExternalIdRef.current = child.id;
                                     onSelectTopicId(child.id);
                                   }}
-                                  className={`group/split-child relative w-full cursor-pointer rounded-md border px-2.5 py-2 text-left transition ${
+                                  className={`group/split-child relative flex w-full cursor-pointer items-center justify-between gap-1 rounded-md border px-2 py-1 text-left transition ${
                                     draggingTopicId === child.id ? 'opacity-45' : ''
                                   } ${child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                                     childSelected
-                                      ? 'border-[#2563EB] bg-[#EFF6FF]/60'
-                                      : 'border-transparent bg-[#F8FAFC]/60 hover:bg-[#F1F5F9]'
+                                      ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                                      : 'border-transparent bg-transparent hover:bg-[#F1F5F9]/80'
                                   }`}
                                 >
                                   {renderDropOverlay(child.id, 'split')}
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <div className="flex min-w-0 flex-1 items-center gap-1">
+                                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                                    <span
+                                      title="拖拽调整子需求顺序或移出文件夹"
+                                      className="-ml-0.5 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-child:opacity-100 hover:text-[#64748B]"
+                                    >
+                                      <GripVertical className="h-3 w-3" />
+                                    </span>
+                                    <span
+                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
+                                    />
+                                    <span
+                                      className={`min-w-0 flex-1 truncate text-xs ${
+                                        childSelected
+                                          ? 'font-semibold text-[#1D4ED8]'
+                                          : 'font-normal text-[#334155]'
+                                      }`}
+                                    >
+                                      {child.name}
+                                    </span>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    {childTodos.length > 0 ? (
                                       <span
-                                        title="拖拽调整子需求顺序或移出文件夹"
-                                        className="-ml-0.5 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-child:opacity-100 hover:text-[#64748B]"
+                                        title={`剩 ${childTodos.length} 项待办`}
+                                        className="text-[10px] text-[#94A3B8] tabular-nums"
                                       >
-                                        <GripVertical className="h-3 w-3" />
+                                        {childTodos.length}
                                       </span>
-                                      <span
-                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
-                                      />
-                                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#1E293B]">
-                                        {child.name}
-                                      </span>
-                                    </div>
+                                    ) : null}
                                     <button
                                       type="button"
                                       title={child.pinned ? '取消置顶' : '置顶事项'}
@@ -3191,27 +3437,20 @@ export default function TopicProgressPanel({
                                       className={`shrink-0 cursor-pointer p-0.5 transition ${
                                         child.pinned
                                           ? 'text-[#2563EB]'
-                                          : 'text-[#CBD5E1] hover:text-[#2563EB]'
+                                          : 'text-[#CBD5E1] opacity-0 group-hover/split-child:opacity-100 hover:text-[#2563EB]'
                                       }`}
                                     >
                                       <Pin
                                         className={`h-2.5 w-2.5 ${child.pinned ? 'fill-[#2563EB]' : ''}`}
                                       />
                                     </button>
-                                    <span
-                                      className={`shrink-0 rounded border px-1 py-0.5 text-[10px] font-medium ${childMeta.badgeClass}`}
-                                    >
-                                      {childMeta.label}
-                                    </span>
-                                  </div>
-                                  <div className="mt-1 flex items-center justify-between pl-2.5 text-[11px] text-[#64748B] tabular-nums">
-                                    <span className="truncate">
-                                      {child.leadOwner ? `${child.leadOwner} · ` : ''}
-                                      剩 {childTodos.length} 项待办
-                                    </span>
-                                    <span className="shrink-0">
-                                      {formatShortDate(child.lastActivityDate)}
-                                    </span>
+                                    {child.status !== 'active' ? (
+                                      <span
+                                        className={`shrink-0 rounded border px-1 py-0 text-[10px] font-medium ${childMeta.badgeClass}`}
+                                      >
+                                        {childMeta.label}
+                                      </span>
+                                    ) : null}
                                   </div>
                                 </div>
                               );
@@ -3226,7 +3465,7 @@ export default function TopicProgressPanel({
                 {/* Right Detail */}
                 <div
                   ref={splitDetailScrollRef}
-                  className="min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:sticky lg:top-4 lg:col-span-8 lg:h-[calc(100vh-2rem)] lg:max-h-[calc(100vh-2rem)]"
+                  className="h-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5"
                 >
                   {activeSplitTopic ? renderTopicDetail(activeSplitTopic) : null}
                 </div>
@@ -3275,7 +3514,7 @@ export default function TopicProgressPanel({
                         onDragStart={
                           canDragCard
                             ? (e: React.DragEvent<HTMLDivElement>) =>
-                                handleTopicDragStart(e, cardTp.id)
+                                handleTopicDragStart(e, cardTp.id, 'card')
                             : undefined
                         }
                         onDragOver={

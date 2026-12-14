@@ -89,6 +89,10 @@ export default function RadarPage() {
 
   // Main tab & Topic Progress state
   const [activeMainTab, setActiveMainTab] = useState<'board' | 'topics'>('board');
+  const [topicViewMode, setTopicViewMode] = useState<'split' | 'cards'>(() => {
+    if (typeof window === 'undefined') return 'split';
+    return window.localStorage.getItem('offwork_radar_topic_view') === 'cards' ? 'cards' : 'split';
+  });
   const [selectedTopicId, setSelectedTopicId] = useState<string>('');
   const [showSuggestModal, setShowSuggestModal] = useState<boolean>(false);
   const [dismissSuggestBanner, setDismissSuggestBanner] = useState<boolean>(false);
@@ -1439,11 +1443,35 @@ export default function RadarPage() {
     }
   };
 
+  const isTopicsSplitViewport: boolean =
+    !loading &&
+    searchQuery.trim().length === 0 &&
+    activeMainTab === 'topics' &&
+    topicViewMode === 'split';
+
   return (
-    <div className="min-h-screen overflow-x-clip bg-[#F8FAFC] pb-24 text-[#1E293B] antialiased">
-      <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
+    <div
+      className={`${
+        isTopicsSplitViewport
+          ? 'min-h-screen pb-24 lg:h-screen lg:overflow-hidden lg:pb-0'
+          : 'min-h-screen pb-24'
+      } overflow-x-clip bg-[#F8FAFC] text-[#1E293B] antialiased`}
+    >
+      <div
+        className={`mx-auto px-4 sm:px-6 ${
+          isTopicsSplitViewport
+            ? 'max-w-5xl py-6 sm:py-8 lg:flex lg:h-full lg:max-w-[1440px] lg:flex-col lg:py-3'
+            : 'max-w-5xl py-6 sm:py-8'
+        }`}
+      >
         {/* Header */}
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+        <header
+          className={`flex flex-wrap items-end justify-between gap-3 border-b border-[#E2E8F0] ${
+            isTopicsSplitViewport
+              ? 'mb-6 pb-4 lg:mb-2.5 lg:shrink-0 lg:pb-2.5'
+              : 'mb-6 pb-4'
+          }`}
+        >
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-[#1E293B]">
               早会与待办看板
@@ -1496,7 +1524,7 @@ export default function RadarPage() {
 
         {syncNotice ? (
           <div
-            className={`mb-4 flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
+            className={`${isTopicsSplitViewport ? 'mb-4 lg:mb-2.5 lg:shrink-0' : 'mb-4'} flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
               syncNotice.type === 'success'
                 ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]'
                 : syncNotice.type === 'error'
@@ -1517,7 +1545,7 @@ export default function RadarPage() {
         ) : null}
 
         {errorMsg ? (
-          <div className="mb-4 flex items-center justify-between rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">
+          <div className={`${isTopicsSplitViewport ? 'mb-4 lg:mb-2.5 lg:shrink-0' : 'mb-4'} flex items-center justify-between rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]`}>
             <span>{errorMsg}</span>
             <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
               <X className="h-3.5 w-3.5" />
@@ -1527,7 +1555,7 @@ export default function RadarPage() {
 
         {/* Core Groups Drawer */}
         {showGroups ? (
-          <section className="mb-5 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3">
+          <section className={`${isTopicsSplitViewport ? 'mb-5 lg:mb-2.5 lg:shrink-0' : 'mb-5'} rounded-lg border border-[#E2E8F0] bg-white px-4 py-3`}>
             <div className="mb-2 text-xs font-semibold text-[#64748B]">
               本次自动纳入扫描的核心群聊（支持新版本群自动发现）
             </div>
@@ -1550,7 +1578,11 @@ export default function RadarPage() {
         ) : null}
 
         {/* Primary Module Tabs + Global Search */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2E8F0] pb-1.5 sm:pb-0">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2E8F0] pb-1.5 sm:pb-0 ${
+            isTopicsSplitViewport ? 'mb-4 lg:mb-2.5 lg:shrink-0' : 'mb-4'
+          }`}
+        >
           <div className="flex items-center gap-4">
             <button
               type="button"
@@ -1624,7 +1656,7 @@ export default function RadarPage() {
 
         {/* Suggested New Topics Banner */}
         {suggestedTopics.length > 0 && !dismissSuggestBanner ? (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2 text-xs text-[#92400E]">
+          <div className={`${isTopicsSplitViewport ? 'mb-4 lg:mb-2.5 lg:shrink-0' : 'mb-4'} flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2 text-xs text-[#92400E]`}>
             <span>
               飞书同步识别到 <strong>{suggestedTopics.length}</strong> 个新专项（
               {suggestedTopics
@@ -1684,32 +1716,35 @@ export default function RadarPage() {
             shouldOpenBlank={shouldOpenBlank}
           />
         ) : activeMainTab === 'topics' ? (
-          <TopicProgressPanel
-            topics={topics}
-            todos={todoItems}
-            categories={categories}
-            selectedTopicId={selectedTopicId}
-            onSelectTopicId={setSelectedTopicId}
-            onBoardRefresh={refreshBoardSilently}
-            onToggleTodo={handleToggleDone}
-            onToggleHoldTodo={handleToggleHold}
-            onEditTodo={(item: RadarItemDto) => setEditingItem(item)}
-            onOpenCreateTodoForTopic={(tp: TopicDto) =>
-              setCreateTodoDefaults({
-                category: tp.category || '版本迭代',
-                subTag: tp.name.slice(0, 20),
-                dueDate: '待定',
-                topicId: tp.id,
-              })
-            }
-            onAssignTodoTopic={handleAssignTodoTopic}
-            onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
-            onOpenSuggestModal={() => setShowSuggestModal(true)}
-            onTogglePinTopic={handleTogglePinTopic}
-            onReorderTopic={handleReorderTopic}
-            toLingxiUrl={toLingxiUrl}
-            shouldOpenBlank={shouldOpenBlank}
-          />
+          <div className={isTopicsSplitViewport ? 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col' : ''}>
+            <TopicProgressPanel
+              topics={topics}
+              todos={todoItems}
+              categories={categories}
+              selectedTopicId={selectedTopicId}
+              onSelectTopicId={setSelectedTopicId}
+              onBoardRefresh={refreshBoardSilently}
+              onToggleTodo={handleToggleDone}
+              onToggleHoldTodo={handleToggleHold}
+              onEditTodo={(item: RadarItemDto) => setEditingItem(item)}
+              onOpenCreateTodoForTopic={(tp: TopicDto) =>
+                setCreateTodoDefaults({
+                  category: tp.category || '版本迭代',
+                  subTag: tp.name.slice(0, 20),
+                  dueDate: '待定',
+                  topicId: tp.id,
+                })
+              }
+              onAssignTodoTopic={handleAssignTodoTopic}
+              onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
+              onOpenSuggestModal={() => setShowSuggestModal(true)}
+              onTogglePinTopic={handleTogglePinTopic}
+              onReorderTopic={handleReorderTopic}
+              onViewModeChange={setTopicViewMode}
+              toLingxiUrl={toLingxiUrl}
+              shouldOpenBlank={shouldOpenBlank}
+            />
+          </div>
         ) : (
           <>
             {/* Pinned Morning Standup Section (active items only; completed go to Archived tab) */}
