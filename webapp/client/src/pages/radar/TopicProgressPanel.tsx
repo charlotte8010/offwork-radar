@@ -1517,15 +1517,15 @@ export default function TopicProgressPanel({
                         {!tpParent && hasChildren ? (
                           <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
                         ) : null}
-                        <h3 className="text-base font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
+                        <h3 className="text-lg font-semibold text-[#1E293B] break-words [overflow-wrap:anywhere]">
                           {tp.name}
                         </h3>
                         <span
-                          className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
+                          className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-xs font-medium ${meta.badgeClass}`}
                         >
                           {meta.label}
                         </span>
-                        <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[#64748B]">
+                        <span className="shrink-0 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-xs text-[#64748B]">
                           {tp.category}
                         </span>
                       </div>
@@ -1611,11 +1611,11 @@ export default function TopicProgressPanel({
                     </div>
 
                     {tp.summary ? (
-                      <p className="mt-2.5 min-w-0 whitespace-pre-line text-xs leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
+                      <p className="mt-2.5 min-w-0 whitespace-pre-line text-sm leading-relaxed text-[#475569] break-words [overflow-wrap:anywhere]">
                         {renderRichText(tp.summary, { toLingxiUrl, shouldOpenBlank })}
                       </p>
                     ) : null}
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
                       {tp.leadOwner ? (
                         <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-medium text-[#1E293B]">
                           负责人：{tp.leadOwner}
@@ -1627,7 +1627,7 @@ export default function TopicProgressPanel({
                           {tp.contacts.map((c: TopicContact, idx: number) => (
                             <span
                               key={`${c.role}-${c.name}-${idx}`}
-                              className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${contactRoleBadgeClass(c.role)}`}
+                              className={`rounded border px-1.5 py-0.5 text-xs font-medium ${contactRoleBadgeClass(c.role)}`}
                             >
                               {c.role} · {c.name}
                             </span>
@@ -1705,8 +1705,8 @@ export default function TopicProgressPanel({
           <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <FolderOpen className="h-3.5 w-3.5 text-[#2563EB]" />
-                <h4 className="text-xs font-semibold text-[#1E293B]">
+                <FolderOpen className="h-4 w-4 text-[#2563EB]" />
+                <h4 className="text-sm font-semibold text-[#1E293B]">
                   子需求文件夹 ({tpChildren.length})
                 </h4>
               </div>
@@ -1908,25 +1908,25 @@ export default function TopicProgressPanel({
                             ) : (
                               <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
                             )}
-                            <span className="truncate text-xs font-semibold text-[#1E293B]">
+                            <span className="truncate text-sm font-semibold text-[#1E293B]">
                               {child.name}
                             </span>
                             <span
-                              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${childMeta.badgeClass}`}
+                              className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${childMeta.badgeClass}`}
                             >
                               {childMeta.label}
                             </span>
                             {child.leadOwner ? (
-                              <span className="text-[11px] text-[#64748B]">
+                              <span className="text-xs text-[#64748B]">
                                 负责人：{child.leadOwner}
                               </span>
                             ) : null}
-                            <span className="text-[11px] text-[#64748B] tabular-nums">
+                            <span className="text-xs text-[#64748B] tabular-nums">
                               剩 {childTodosCount} 项待办
                             </span>
                           </div>
                           {!isChildExpanded && latestChildLog ? (
-                            <div className="mt-0.5 truncate pl-5 text-[11px] text-[#64748B]">
+                            <div className="mt-0.5 truncate pl-5 text-xs text-[#64748B]">
                               {latestChildLog}
                             </div>
                           ) : null}
@@ -2117,11 +2117,11 @@ export default function TopicProgressPanel({
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-1.5">
-              <h4 className="text-xs font-semibold text-[#1E293B]">
+              <h4 className="text-sm font-semibold text-[#1E293B]">
                 当前剩余待办 ({tpTodoEntries.length})
               </h4>
               {inheritedTodoEntries.length > 0 ? (
-                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
+                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
                   含子需求 {inheritedTodoEntries.length} 项
                 </span>
               ) : null}
@@ -2218,12 +2218,12 @@ export default function TopicProgressPanel({
                   {directTodos.map((td: RadarItemDto) => {
                     const srcUrl: string = toLingxiUrl(td.sourceUrl);
                     return (
-                      <li key={td.id} className="flex items-start gap-2.5 px-3 py-2.5 text-xs">
+                      <li key={td.id} className="flex items-start gap-2.5 px-3 py-2.5 text-sm">
                         <button
                           type="button"
                           aria-label={`完成 ${td.title}`}
                           onClick={() => void onToggleTodo(td)}
-                          className="mt-0.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-[#CBD5E1] bg-white transition hover:border-[#2563EB]"
+                          className="mt-1 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-[#CBD5E1] bg-white transition hover:border-[#2563EB]"
                         />
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="min-w-0">
@@ -2231,7 +2231,7 @@ export default function TopicProgressPanel({
                               {td.title}
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-[#64748B]">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-[#64748B]">
                             {td.dueDate && td.dueDate !== '待定' ? (
                               <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 tabular-nums">
                                 截止 {td.dueDate}
@@ -2247,7 +2247,7 @@ export default function TopicProgressPanel({
                                     void onAssignTodoTopic(td.id, childId);
                                   }
                                 }}
-                                className="h-5 max-w-[140px] cursor-pointer rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 text-[10px] text-[#475569] outline-none hover:border-[#2563EB] focus:border-[#2563EB]"
+                                className="h-6 max-w-[150px] cursor-pointer rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 text-[11px] text-[#475569] outline-none hover:border-[#2563EB] focus:border-[#2563EB]"
                               >
                                 <option value="">归入子需求...</option>
                                 {tpChildren.map((ch: TopicDto) => (
@@ -2292,7 +2292,7 @@ export default function TopicProgressPanel({
                             </button>
                           </div>
                           {td.askWho && td.askWho !== '暂无需追问' ? (
-                            <div className="whitespace-pre-line text-[11px] text-[#64748B] break-words [overflow-wrap:anywhere]">
+                            <div className="whitespace-pre-line text-xs text-[#64748B] break-words [overflow-wrap:anywhere]">
                               需确认：{td.askWho}
                             </div>
                           ) : null}
@@ -2326,12 +2326,12 @@ export default function TopicProgressPanel({
                       {inheritedTodoEntries.map(({ todo: td, fromChild }) => {
                         const srcUrl: string = toLingxiUrl(td.sourceUrl);
                         return (
-                          <li key={td.id} className="flex items-start gap-2.5 px-3 py-2.5 text-xs">
+                          <li key={td.id} className="flex items-start gap-2.5 px-3 py-2.5 text-sm">
                             <button
                               type="button"
                               aria-label={`完成 ${td.title}`}
                               onClick={() => void onToggleTodo(td)}
-                              className="mt-0.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-[#CBD5E1] bg-white transition hover:border-[#2563EB]"
+                              className="mt-1 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded border border-[#CBD5E1] bg-white transition hover:border-[#2563EB]"
                             />
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <div className="min-w-0">
@@ -2347,7 +2347,7 @@ export default function TopicProgressPanel({
                                       openMobileTopicDetail(fromChild.id);
                                     }
                                   }}
-                                  className="mr-1.5 mb-1 inline-block cursor-pointer rounded border border-[#C7D2FE] bg-[#EEF2FF] px-1.5 py-0.5 align-middle text-[10px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
+                                  className="mr-1.5 mb-1 inline-block cursor-pointer rounded border border-[#C7D2FE] bg-[#EEF2FF] px-1.5 py-0.5 align-middle text-[11px] font-medium text-[#4338CA] hover:bg-[#E0E7FF]"
                                 >
                                   {fromChild.name}
                                 </button>
@@ -2355,7 +2355,7 @@ export default function TopicProgressPanel({
                                   {td.title}
                                 </span>
                               </div>
-                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-[#64748B]">
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-[#64748B]">
                                 {td.dueDate && td.dueDate !== '待定' ? (
                                   <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 tabular-nums">
                                     截止 {td.dueDate}
@@ -2396,7 +2396,7 @@ export default function TopicProgressPanel({
                                 </button>
                               </div>
                               {td.askWho && td.askWho !== '暂无需追问' ? (
-                                <div className="whitespace-pre-line text-[11px] text-[#64748B] break-words [overflow-wrap:anywhere]">
+                                <div className="whitespace-pre-line text-xs text-[#64748B] break-words [overflow-wrap:anywhere]">
                                   需确认：{td.askWho}
                                 </div>
                               ) : null}
@@ -2456,7 +2456,7 @@ export default function TopicProgressPanel({
 
         {/* Daily Progress Timeline */}
         <div>
-          <h4 className="mb-2 text-xs font-semibold text-[#1E293B]">
+          <h4 className="mb-2 text-sm font-semibold text-[#1E293B]">
             每日进度时间轴 ({tp.logs.length})
           </h4>
 
@@ -2588,12 +2588,12 @@ export default function TopicProgressPanel({
                       return (
                         <li
                           key={lg.id}
-                          className="rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                          className="rounded-md border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm"
                         >
                           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
                             <div className="min-w-0 flex-1 leading-relaxed text-[#1E293B] break-words [overflow-wrap:anywhere]">
                               <span
-                                className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${srcMeta.cls}`}
+                                className={`mr-1.5 inline-block rounded px-1.5 py-0.5 text-[11px] font-medium ${srcMeta.cls}`}
                               >
                                 {srcMeta.label}
                               </span>
@@ -2602,7 +2602,7 @@ export default function TopicProgressPanel({
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#64748B] sm:shrink-0">
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] sm:shrink-0">
                               {lg.sourceImages.length > 0 ? (
                                 <button
                                   type="button"
@@ -2710,7 +2710,7 @@ export default function TopicProgressPanel({
                 key={item.key}
                 type="button"
                 onClick={() => setFilterTab(item.key)}
-                className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition ${
+                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[13px] font-medium tabular-nums transition ${
                   active
                     ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
                     : 'border-transparent bg-transparent text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#1E293B]'
@@ -3194,7 +3194,7 @@ export default function TopicProgressPanel({
                     e.preventDefault();
                     updateDragAutoScroll(e.clientY, 'split', e.clientX);
                   }}
-                  className="h-full min-h-0 w-[300px] shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2 xl:w-[320px]"
+                  className="h-full min-h-0 w-[320px] shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2.5 xl:w-[350px]"
                 >
                   {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
                     const selected: boolean = activeSplitTopic?.id === tp.id;
@@ -3246,7 +3246,7 @@ export default function TopicProgressPanel({
                             prevExternalIdRef.current = tp.id;
                             onSelectTopicId(tp.id);
                           }}
-                          className={`group/split-row relative flex w-full cursor-pointer items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left transition ${
+                          className={`group/split-row relative flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-md border px-2.5 py-2 text-left transition ${
                             draggingTopicId === tp.id ? 'opacity-45' : ''
                           } ${tp.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                             selected
@@ -3255,12 +3255,12 @@ export default function TopicProgressPanel({
                           }`}
                         >
                           {renderDropOverlay(tp.id, 'split')}
-                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
                             <span
                               title="拖拽调整顺序或放入文件夹"
                               className="-ml-1 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-row:opacity-100 hover:text-[#64748B]"
                             >
-                              <GripVertical className="h-3.5 w-3.5" />
+                              <GripVertical className="h-4 w-4" />
                             </span>
                             {isFolder ? (
                               <button
@@ -3273,25 +3273,25 @@ export default function TopicProgressPanel({
                                 className="shrink-0 cursor-pointer rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0]/70 hover:text-[#1E293B]"
                               >
                                 {isCollapsed ? (
-                                  <ChevronRight className="h-3.5 w-3.5" />
+                                  <ChevronRight className="h-4 w-4" />
                                 ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
+                                  <ChevronDown className="h-4 w-4" />
                                 )}
                               </button>
                             ) : (
                               <span
-                                className={`mx-1 h-1.5 w-1.5 shrink-0 rounded-full ${meta.dotClass}`}
+                                className={`mx-1 h-2 w-2 shrink-0 rounded-full ${meta.dotClass}`}
                               />
                             )}
                             {isFolder ? (
                               isCollapsed ? (
-                                <Folder className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                                <Folder className="h-4 w-4 shrink-0 text-[#2563EB]" />
                               ) : (
-                                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                                <FolderOpen className="h-4 w-4 shrink-0 text-[#2563EB]" />
                               )
                             ) : null}
                             <span
-                              className={`min-w-0 flex-1 truncate text-xs ${
+                              className={`min-w-0 flex-1 truncate text-sm ${
                                 selected
                                   ? 'font-semibold text-[#1D4ED8]'
                                   : isFolder
@@ -3304,7 +3304,7 @@ export default function TopicProgressPanel({
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             {isFolder ? (
-                              <span className="rounded bg-[#EEF2FF] px-1 py-0.5 text-[10px] font-medium text-[#4338CA] tabular-nums">
+                              <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4338CA] tabular-nums">
                                 {children.length === allChildrenCount
                                   ? allChildrenCount
                                   : `${children.length}/${allChildrenCount}`}
@@ -3313,7 +3313,7 @@ export default function TopicProgressPanel({
                             {totalTodosCount > 0 ? (
                               <span
                                 title={`剩 ${totalTodosCount} 项待办`}
-                                className="text-[10px] text-[#94A3B8] tabular-nums"
+                                className="text-[11px] text-[#94A3B8] tabular-nums"
                               >
                                 {totalTodosCount}
                               </span>
@@ -3331,11 +3331,11 @@ export default function TopicProgressPanel({
                                   : 'text-[#CBD5E1] opacity-0 group-hover/split-row:opacity-100 hover:text-[#2563EB]'
                               }`}
                             >
-                              <Pin className={`h-3 w-3 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
+                              <Pin className={`h-3.5 w-3.5 ${tp.pinned ? 'fill-[#2563EB]' : ''}`} />
                             </button>
                             {tp.status !== 'active' ? (
                               <span
-                                className={`shrink-0 rounded border px-1 py-0 text-[10px] font-medium ${meta.badgeClass}`}
+                                className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
                               >
                                 {meta.label}
                               </span>
@@ -3389,7 +3389,7 @@ export default function TopicProgressPanel({
                                     prevExternalIdRef.current = child.id;
                                     onSelectTopicId(child.id);
                                   }}
-                                  className={`group/split-child relative flex w-full cursor-pointer items-center justify-between gap-1 rounded-md border px-2 py-1 text-left transition ${
+                                  className={`group/split-child relative flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-left transition ${
                                     draggingTopicId === child.id ? 'opacity-45' : ''
                                   } ${child.pinned ? 'border-l-[3px] border-l-[#2563EB]' : ''} ${
                                     childSelected
@@ -3398,18 +3398,18 @@ export default function TopicProgressPanel({
                                   }`}
                                 >
                                   {renderDropOverlay(child.id, 'split')}
-                                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                     <span
                                       title="拖拽调整子需求顺序或移出文件夹"
                                       className="-ml-0.5 shrink-0 cursor-grab text-[#CBD5E1] opacity-0 transition group-hover/split-child:opacity-100 hover:text-[#64748B]"
                                     >
-                                      <GripVertical className="h-3 w-3" />
+                                      <GripVertical className="h-3.5 w-3.5" />
                                     </span>
                                     <span
                                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${childMeta.dotClass}`}
                                     />
                                     <span
-                                      className={`min-w-0 flex-1 truncate text-xs ${
+                                      className={`min-w-0 flex-1 truncate text-[13px] ${
                                         childSelected
                                           ? 'font-semibold text-[#1D4ED8]'
                                           : 'font-normal text-[#334155]'
@@ -3422,7 +3422,7 @@ export default function TopicProgressPanel({
                                     {childTodos.length > 0 ? (
                                       <span
                                         title={`剩 ${childTodos.length} 项待办`}
-                                        className="text-[10px] text-[#94A3B8] tabular-nums"
+                                        className="text-[11px] text-[#94A3B8] tabular-nums"
                                       >
                                         {childTodos.length}
                                       </span>
@@ -3441,12 +3441,12 @@ export default function TopicProgressPanel({
                                       }`}
                                     >
                                       <Pin
-                                        className={`h-2.5 w-2.5 ${child.pinned ? 'fill-[#2563EB]' : ''}`}
+                                        className={`h-3 w-3 ${child.pinned ? 'fill-[#2563EB]' : ''}`}
                                       />
                                     </button>
                                     {child.status !== 'active' ? (
                                       <span
-                                        className={`shrink-0 rounded border px-1 py-0 text-[10px] font-medium ${childMeta.badgeClass}`}
+                                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium ${childMeta.badgeClass}`}
                                       >
                                         {childMeta.label}
                                       </span>
