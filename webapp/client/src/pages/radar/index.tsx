@@ -1458,7 +1458,7 @@ export default function RadarPage() {
       } overflow-x-clip bg-[#F8FAFC] text-[#1E293B] antialiased`}
     >
       <div
-        className={`mx-auto max-w-[1440px] px-4 sm:px-6 ${
+        className={`mx-auto max-w-5xl px-4 sm:px-6 ${
           isTopicsSplitViewport
             ? 'py-6 sm:py-8 lg:flex lg:h-full lg:flex-col lg:py-3'
             : 'py-6 sm:py-8'

@@ -3194,7 +3194,7 @@ export default function TopicProgressPanel({
                     e.preventDefault();
                     updateDragAutoScroll(e.clientY, 'split', e.clientX);
                   }}
-                  className="h-full min-h-0 w-[320px] shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2.5 xl:w-[350px]"
+                  className="h-full min-h-0 w-[270px] shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-[#E2E8F0] bg-white p-2.5 xl:w-[290px]"
                 >
                   {filteredTree.map(({ parent: tp, children, allChildrenCount }) => {
                     const selected: boolean = activeSplitTopic?.id === tp.id;
