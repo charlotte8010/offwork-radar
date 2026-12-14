@@ -380,7 +380,9 @@ export default function TopicProgressPanel({
   // Open detail automatically on mobile only when selectedTopicId is changed externally (e.g. from Todo/Search jump)
   useEffect(() => {
     if (selectedTopicId && selectedTopicId !== prevExternalIdRef.current) {
-      setMobileView('detail');
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setMobileView('detail');
+      }
     }
     prevExternalIdRef.current = selectedTopicId;
   }, [selectedTopicId]);
@@ -399,8 +401,8 @@ export default function TopicProgressPanel({
       }));
     }
     onSelectTopicId(topicId);
-    setMobileView('detail');
     if (isNarrowViewport) {
+      setMobileView('detail');
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
@@ -2607,7 +2609,15 @@ export default function TopicProgressPanel({
 
           <button
             type="button"
-            onClick={() => setShowNewTopic((v: boolean) => !v)}
+            onClick={() => {
+              setShowNewTopic((v: boolean) => {
+                const next = !v;
+                if (next) {
+                  setMobileSortMode(false);
+                }
+                return next;
+              });
+            }}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8]"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -2617,8 +2627,12 @@ export default function TopicProgressPanel({
       </div>
 
       {/* Create New Topic Form */}
-      {showNewTopic && mobileView !== 'detail' ? (
-        <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs">
+      {showNewTopic ? (
+        <div
+          className={`${
+            mobileView === 'detail' ? 'hidden lg:block' : ''
+          } space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs`}
+        >
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
             <input
               type="text"
