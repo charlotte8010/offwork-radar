@@ -24,7 +24,7 @@ from analyzer import (
 )
 from collector import TZ_CN, _fetch_chat_window, _normalize_msg, parse_dt
 from lark_client import BASE_DIR, no_window_kwargs, run_lark
-from sync_feishu import fetch_cloud_items, fetch_cloud_llm_config, fetch_cloud_topics
+from sync_feishu import fetch_cloud_llm_config
 
 CACHE_FILE = BASE_DIR / ".topic_scan_cache.json"
 MAX_CACHE_ENTRIES = 5
@@ -268,7 +268,7 @@ def collect_topic_feishu_evidence(
                         "30",
                         "--no-reactions",
                     ],
-                    timeout=35,
+                    timeout=20,
                 ),
             )
             for kw in active_terms
@@ -279,7 +279,7 @@ def collect_topic_feishu_evidence(
                 pool.submit(
                     run_lark,
                     ["im", "+chat-search", "--query", kw, "--page-size", "10", "--exclude-muted"],
-                    timeout=25,
+                    timeout=15,
                 ),
             )
             for kw in chat_terms
@@ -288,7 +288,7 @@ def collect_topic_feishu_evidence(
             pool.submit(
                 run_lark,
                 ["drive", "+search", "--query", doc_term],
-                timeout=25,
+                timeout=15,
             )
             if doc_term
             else None
@@ -354,7 +354,7 @@ def collect_topic_feishu_evidence(
                     since_dt,
                     now,
                     self_open_id,
-                    40,
+                    30,
                 )
                 for ch in selected_chats
             ]
@@ -410,7 +410,157 @@ def collect_topic_feishu_evidence(
     }
 
 
-def _resolve_effective_cfg(cfg: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+def _fetch_scan_cloud_context(
+    cfg: dict[str, Any],
+    target_topic_id: str,
+    warnings: list[str],
+) -> dict[str, Any]:
+    """Fetch active cloud todos (with real UUID ids), topics, parents, llm_config, and logs concurrently."""
+    app_id = cfg.get("outputs", {}).get("feishu_app_id", "").strip()
+    if not app_id:
+        return {"todos": [], "existing_logs": [], "cloud_llm": None}
+
+    sql_todos = (
+        "SELECT id::text AS id, title, category, sub_tag, due_date, prepare, ask_who, topic_id::text AS topic_id "
+        "FROM radar_item WHERE section = 'todo' AND done = false "
+        "ORDER BY _updated_at DESC LIMIT 200;"
+    )
+    sql_topics = (
+        "SELECT id::text AS id, name FROM radar_topic "
+        "WHERE status <> 'suggested' ORDER BY _updated_at DESC LIMIT 200;"
+    )
+    sql_meta = (
+        "SELECT meta_key, core_groups_json FROM radar_meta "
+        "WHERE meta_key IN ('topic_parents', 'llm_config');"
+    )
+    has_valid_topic_id = bool(
+        target_topic_id and re.fullmatch(r"[0-9a-fA-F-]{32,36}", target_topic_id)
+    )
+    sql_logs = (
+        "SELECT log_date, content FROM radar_topic_log "
+        f"WHERE topic_id = '{target_topic_id}'::uuid "
+        "ORDER BY log_date DESC, _created_at DESC LIMIT 15;"
+        if has_valid_topic_id
+        else ""
+    )
+
+    def _run_sql(sql_str: str) -> dict[str, Any]:
+        return run_lark(
+            ["apps", "+db-execute", "--app-id", app_id, "--environment", "online", "--sql", sql_str, "--yes"],
+            cwd=BASE_DIR,
+            timeout=25,
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        fut_todos = pool.submit(_run_sql, sql_todos)
+        fut_topics = pool.submit(_run_sql, sql_topics)
+        fut_meta = pool.submit(_run_sql, sql_meta)
+        fut_logs = pool.submit(_run_sql, sql_logs) if sql_logs else None
+
+        res_todos = fut_todos.result()
+        res_topics = fut_topics.result()
+        res_meta = fut_meta.result()
+        res_logs = fut_logs.result() if fut_logs is not None else None
+
+    if not res_todos.get("ok"):
+        warnings.append(f"拉取云端待办失败: {str((res_todos.get('error') or {}).get('message', ''))[:80]}")
+
+    topic_name_raw: dict[str, str] = {}
+    for row in (res_topics.get("data") if res_topics.get("ok") else None) or []:
+        if not isinstance(row, dict):
+            continue
+        tid = str(row.get("id", "") or "").strip()
+        tname = strip_emoji(str(row.get("name", "") or "")).strip()
+        if tid and tname:
+            topic_name_raw[tid] = tname
+
+    parent_map: dict[str, str] = {}
+    cloud_llm: dict[str, Any] | None = None
+    for row in (res_meta.get("data") if res_meta.get("ok") else None) or []:
+        if not isinstance(row, dict):
+            continue
+        mkey = str(row.get("meta_key", "") or "").strip()
+        raw = row.get("core_groups_json")
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:
+            parsed = None
+        if not isinstance(parsed, dict):
+            continue
+        if mkey == "topic_parents":
+            for k, v in parsed.items():
+                ck = str(k or "").strip()
+                cv = str(v or "").strip()
+                if ck and cv and ck != cv:
+                    parent_map[ck] = cv
+        elif mkey == "llm_config":
+            llm_tmp: dict[str, Any] = {}
+            for field in ("provider", "api_base", "api_key", "model"):
+                val = str(parsed.get(field) or "").strip()
+                if val:
+                    llm_tmp[field] = val
+            if parsed.get("timeout_sec") is not None:
+                try:
+                    llm_tmp["timeout_sec"] = max(5, min(180, int(parsed["timeout_sec"])))
+                except (TypeError, ValueError):
+                    pass
+            cloud_llm = llm_tmp or None
+
+    topic_path_by_id: dict[str, str] = {}
+    for tid, tname in topic_name_raw.items():
+        pid = parent_map.get(tid, "")
+        pname = topic_name_raw.get(pid, "") if pid and pid != tid else ""
+        grand_pid = parent_map.get(pid, "") if pname else ""
+        if pname and not (grand_pid and grand_pid in topic_name_raw):
+            topic_path_by_id[tid] = f"{pname} / {tname}"
+        else:
+            topic_path_by_id[tid] = tname
+
+    todos: list[dict[str, Any]] = []
+    for row in (res_todos.get("data") if res_todos.get("ok") else None) or []:
+        if not isinstance(row, dict):
+            continue
+        todo_uuid = str(row.get("id", "") or "").strip()
+        if not todo_uuid:
+            continue
+        tid = str(row.get("topic_id", "") or "").strip()
+        todos.append(
+            {
+                "id": todo_uuid,
+                "title": strip_emoji(str(row.get("title", "") or "")),
+                "category": strip_emoji(str(row.get("category", "") or "")) or "日常协作",
+                "sub_tag": strip_emoji(str(row.get("sub_tag", "") or "")) or "常规",
+                "due_date": strip_emoji(str(row.get("due_date", "") or "")) or "待定",
+                "prepare": strip_emoji(str(row.get("prepare", "") or "")),
+                "ask_who": strip_emoji(str(row.get("ask_who", "") or "")),
+                "topic_id": tid,
+                "current_topic_name": topic_path_by_id.get(tid, ""),
+            }
+        )
+
+    existing_logs: list[dict[str, Any]] = []
+    for row in (res_logs.get("data") if res_logs and res_logs.get("ok") else None) or []:
+        if not isinstance(row, dict):
+            continue
+        existing_logs.append(
+            {
+                "log_date": str(row.get("log_date", "") or ""),
+                "content": strip_emoji(str(row.get("content", "") or "")),
+            }
+        )
+
+    return {
+        "todos": todos,
+        "existing_logs": existing_logs,
+        "cloud_llm": cloud_llm,
+    }
+
+
+def _resolve_effective_cfg(
+    cfg: dict[str, Any],
+    warnings: list[str],
+    prefetched_cloud_llm: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     effective_cfg = dict(cfg)
     local_llm = dict(cfg.get("llm") or {})
     local_provider = str(local_llm.get("provider") or "auto").strip() or "auto"
@@ -420,7 +570,11 @@ def _resolve_effective_cfg(cfg: dict[str, Any], warnings: list[str]) -> dict[str
         or os.environ.get("DEEPSEEK_API_KEY", "").strip()
     )
     if not has_local_openai_key and local_provider == "auto":
-        cloud_llm = fetch_cloud_llm_config(cfg, warnings)
+        cloud_llm = (
+            prefetched_cloud_llm
+            if prefetched_cloud_llm is not None
+            else fetch_cloud_llm_config(cfg, warnings)
+        )
         if cloud_llm:
             merged_llm = dict(local_llm)
             cloud_provider = str(cloud_llm.get("provider") or "").strip()
@@ -505,11 +659,7 @@ def _call_topic_scan_llm(
 
     if provider == "auto":
         ai_key = _load_ai_service_key()
-        gateway_url = str(
-            llm_cfg.get("gateway_url")
-            or os.environ.get("AI_SERVICE_LLM_BASE_URL", "")
-        ).strip()
-        if ai_key and gateway_url:
+        if ai_key:
             model = str(llm_cfg.get("gateway_model") or "deepseek-flash")
             body = json.dumps(
                 {
@@ -521,7 +671,7 @@ def _call_topic_scan_llm(
                 ensure_ascii=False,
             ).encode("utf-8")
             req = urllib.request.Request(
-                gateway_url,
+                "https://llm.baijia.com/v1/chat/completions",
                 data=body,
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {ai_key}"},
                 method="POST",
@@ -914,18 +1064,34 @@ def run_topic_scan(req: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         docs = list(cached.get("docs") or [])
         chat_count = int(cached.get("chat_count") or 0)
         warnings.extend(list(cached.get("warnings") or []))
+        cloud_ctx = _fetch_scan_cloud_context(cfg, target_topic_id, warnings)
     else:
-        ev = collect_topic_feishu_evidence(
-            cfg,
-            search_terms=search_terms,
-            match_terms=match_terms,
-            lookback_days=lookback_days,
-            now=now,
-        )
+        ev_warnings: list[str] = []
+        cloud_warnings: list[str] = []
+        with ThreadPoolExecutor(max_workers=2) as top_pool:
+            fut_ev = top_pool.submit(
+                collect_topic_feishu_evidence,
+                cfg,
+                search_terms,
+                match_terms,
+                lookback_days,
+                now,
+            )
+            fut_cloud = top_pool.submit(
+                _fetch_scan_cloud_context,
+                cfg,
+                target_topic_id,
+                cloud_warnings,
+            )
+            ev = fut_ev.result()
+            cloud_ctx = fut_cloud.result()
+
         messages = ev["messages"]
         docs = ev["docs"]
         chat_count = ev["chat_count"]
-        warnings.extend(ev["warnings"])
+        ev_warnings = list(ev["warnings"])
+        warnings.extend(ev_warnings)
+        warnings.extend(cloud_warnings)
         raw_sig = f"{name}|{parent_name}|{lookback_days}|{now.isoformat()}"
         cache_key = "tc_" + hashlib.sha1(raw_sig.encode("utf-8")).hexdigest()[:12]
         _save_cached_evidence(
@@ -938,39 +1104,17 @@ def run_topic_scan(req: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
                 "messages": messages,
                 "docs": docs,
                 "chat_count": chat_count,
-                "warnings": list(ev["warnings"]),
+                "warnings": ev_warnings,
             }
         )
 
-    # Always pull fresh board todos & topics
-    cloud_items = fetch_cloud_items(cfg, warnings)
-    cloud_topics_bundle = fetch_cloud_topics(cfg, warnings)
-    topics_list = (cloud_topics_bundle or {}).get("topics") or []
-    recent_logs = (cloud_topics_bundle or {}).get("recent_logs") or []
-
-    topic_name_by_id = {
-        str(t.get("id", "")): str(t.get("path") or t.get("name") or "")
-        for t in topics_list
-        if t.get("id")
-    }
-    todos: list[dict[str, Any]] = []
-    for it in cloud_items or []:
-        if not isinstance(it, dict):
-            continue
-        if it.get("section") != "todo" or it.get("done"):
-            continue
-        tid = str(it.get("topic_id") or "").strip()
-        row = dict(it)
-        row["current_topic_name"] = topic_name_by_id.get(tid, "")
-        todos.append(row)
-
-    existing_logs = [
-        lg
-        for lg in recent_logs
-        if target_topic_id and str(lg.get("topic_id", "") or "") == target_topic_id
-    ]
-
-    effective_cfg = _resolve_effective_cfg(cfg, warnings)
+    todos: list[dict[str, Any]] = cloud_ctx["todos"]
+    existing_logs: list[dict[str, Any]] = cloud_ctx["existing_logs"]
+    effective_cfg = _resolve_effective_cfg(
+        cfg,
+        warnings,
+        prefetched_cloud_llm=cloud_ctx.get("cloud_llm"),
+    )
     prompt = _build_topic_scan_prompt(
         req=req,
         match_terms=match_terms,

@@ -4,12 +4,25 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
 
 BASE_DIR = Path(__file__).resolve().parent
+_RESOLVED_LARK_CLI: str | None = None
+
+
+def _get_lark_cmd_prefix() -> list[str]:
+    global _RESOLVED_LARK_CLI
+    if _RESOLVED_LARK_CLI is None:
+        found = shutil.which("lark-cli")
+        _RESOLVED_LARK_CLI = found if found else "lark-cli"
+    exe = _RESOLVED_LARK_CLI
+    if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
+        return ["cmd", "/c", exe]
+    return [exe]
 
 
 def no_window_kwargs() -> dict[str, Any]:
@@ -37,7 +50,7 @@ def run_lark(
     timeout: int = 45,
 ) -> dict[str, Any]:
     """Execute a lark-cli command and return parsed JSON output or error dict."""
-    cmd = ["lark-cli", *args]
+    cmd = [*_get_lark_cmd_prefix(), *args]
     win_kw = no_window_kwargs()
     try:
         proc = subprocess.run(
@@ -54,9 +67,8 @@ def run_lark(
             **win_kw,
         )
     except FileNotFoundError:
-        # Fallback through cmd.exe if lark-cli is a .cmd/.bat shim
         proc = subprocess.run(
-            ["cmd", "/c", *cmd],
+            ["cmd", "/c", "lark-cli", *args],
             cwd=str(cwd or BASE_DIR),
             env=_build_env(),
             stdin=subprocess.DEVNULL,
@@ -110,14 +122,8 @@ def run_lark(
 
 
 def load_config(config_path: Path | None = None) -> dict[str, Any]:
-    """Load config.json from disk, falling back to config.example.json on fresh clones."""
+    """Load config.json from disk."""
     path = config_path or (BASE_DIR / "config.json")
-    if not path.exists() and config_path is None:
-        example_path = BASE_DIR / "config.example.json"
-        if example_path.exists():
-            with open(example_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        return {}
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
