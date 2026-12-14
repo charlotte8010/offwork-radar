@@ -1458,10 +1458,10 @@ export default function RadarPage() {
       } overflow-x-clip bg-[#F8FAFC] text-[#1E293B] antialiased`}
     >
       <div
-        className={`mx-auto px-4 sm:px-6 ${
+        className={`mx-auto max-w-[1440px] px-4 sm:px-6 ${
           isTopicsSplitViewport
-            ? 'max-w-5xl py-6 sm:py-8 lg:flex lg:h-full lg:max-w-[1440px] lg:flex-col lg:py-3'
-            : 'max-w-5xl py-6 sm:py-8'
+            ? 'py-6 sm:py-8 lg:flex lg:h-full lg:flex-col lg:py-3'
+            : 'py-6 sm:py-8'
         }`}
       >
         {/* Header */}
