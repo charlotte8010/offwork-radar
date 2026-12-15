@@ -155,6 +155,7 @@ export default function RadarPage() {
 
   // New Todo modal state
   const [createTodoDefaults, setCreateTodoDefaults] = useState<CreateTodoDefaults | null>(null);
+  const [updatingStatusTopicIds, setUpdatingStatusTopicIds] = useState<Record<string, boolean>>({});
 
   const showBanner = useCallback((message: string, onUndo: () => Promise<void> | void) => {
     setUndoBanner({ id: Date.now(), message, onUndo });
@@ -755,6 +756,59 @@ export default function RadarPage() {
     } catch (error) {
       logger.error('更新事项置顶失败', error);
       await loadBoard(true);
+    }
+  };
+
+  const handleChangeTopicStatus = async (topic: TopicDto, nextStatus: TopicStatus) => {
+    if (topic.status === nextStatus || updatingStatusTopicIds[topic.id]) return;
+    const prevStatus: TopicStatus = topic.status;
+    setUpdatingStatusTopicIds((prev: Record<string, boolean>) => ({ ...prev, [topic.id]: true }));
+    setBoard((prev: BoardResponse | null) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        topics: prev.topics.map((t: TopicDto) =>
+          t.id === topic.id ? { ...t, status: nextStatus } : t,
+        ),
+      };
+    });
+    try {
+      const updated: TopicDto = await radarApi.updateTopic(topic.id, { status: nextStatus });
+      setBoard((prev: BoardResponse | null) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          topics: prev.topics.map((t: TopicDto) =>
+            t.id === updated.id ? { ...t, ...updated } : t,
+          ),
+        };
+      });
+      const labelMap: Record<TopicStatus, string> = {
+        active: '推进中',
+        blocked: '有卡点',
+        on_hold: '已挂起',
+        done: '已完结',
+        suggested: '待确认',
+      };
+      toast.success(`已将「${topic.name}」改为${labelMap[nextStatus]}`);
+    } catch (error) {
+      logger.error('更新事项状态失败', error);
+      setBoard((prev: BoardResponse | null) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          topics: prev.topics.map((t: TopicDto) =>
+            t.id === topic.id ? { ...t, status: prevStatus } : t,
+          ),
+        };
+      });
+      toast.error('更新事项状态失败，已恢复原状态，请重试');
+    } finally {
+      setUpdatingStatusTopicIds((prev: Record<string, boolean>) => {
+        const next = { ...prev };
+        delete next[topic.id];
+        return next;
+      });
     }
   };
 
@@ -1739,6 +1793,8 @@ export default function RadarPage() {
               onOpenImage={(imgs: RadarImageRef[], index: number) => openImageLightbox(imgs, index)}
               onOpenSuggestModal={() => setShowSuggestModal(true)}
               onTogglePinTopic={handleTogglePinTopic}
+              onChangeTopicStatus={handleChangeTopicStatus}
+              updatingStatusTopicIds={updatingStatusTopicIds}
               onReorderTopic={handleReorderTopic}
               onViewModeChange={setTopicViewMode}
               toLingxiUrl={toLingxiUrl}

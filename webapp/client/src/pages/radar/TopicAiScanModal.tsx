@@ -136,12 +136,11 @@ export default function TopicAiScanModal({
       );
       setApplyMeta(hasMetaDelta);
       setEditStatus(
-        preview.suggestedStatus ||
-          (existingTopic?.status === 'blocked' ||
+        existingTopic?.status === 'blocked' ||
           existingTopic?.status === 'on_hold' ||
           existingTopic?.status === 'done'
-            ? existingTopic.status
-            : 'active'),
+          ? existingTopic.status
+          : 'active',
       );
       setEditSummary(preview.suggestedSummary || existingTopic?.summary || '');
       setEditLeadOwner(preview.suggestedLeadOwner || existingTopic?.leadOwner || '');

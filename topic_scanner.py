@@ -59,7 +59,7 @@ _STOPWORDS = {
     "明天",
 }
 
-_VALID_STATUSES = ("active", "blocked", "on_hold", "done")
+_VALID_STATUSES = ("active", "blocked", "on_hold")
 _VALID_PRIORITIES = ("high", "medium", "low")
 
 
@@ -781,9 +781,9 @@ def _build_topic_scan_prompt(
         "6. new_todos 仅提取飞书中明确需要本人后续跟进、且在 board_todos 中尚未存在的动作（若已当场聊完闭环则不要生成待办）。\n"
         "7. 可读性排版规范（必须严格遵守）：拒绝一大坨不分行的长段文字！在 suggested_summary、proposed_logs[].content 以及 new_todos[].prepare 中，只要包含 2 个以上要点或“结论 + 卡点/下一步”，必须使用简短句子，并用 \\n 换行分段搭配「- 要点」列表展示（每行尽量控制在 25-35 字内，小节之间可空一行 \\n\\n）。例如：\"已完成方案对齐：\\n- 派单权重按能力模型动态调整\\n- 后台新增开关控制\\n\\n待确认：\\n- 研发排期与提测时间\"。\n"
         + reroll_note
-        + "8. 返回 JSON 结构：\n"
+        + "8. 禁止将事项建议为已完结（done），已完结状态只能由用户手动修改；返回 JSON 结构：\n"
         '{"suggested_summary":"用简短句子或分段列表概括当前整体阶段与关键卡点",'
-        '"suggested_status":"active|blocked|on_hold|done",'
+        '"suggested_status":"active|blocked|on_hold",'
         '"suggested_lead_owner":"主要负责人姓名（无则空）",'
         '"suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],'
         '"proposed_logs":[{"log_date":"YYYY-MM-DD","content":"多分段换行+短句列表描述当日进展与结论","source_label":"群/私聊名","source_url":""}],'

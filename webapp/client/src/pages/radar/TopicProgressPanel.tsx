@@ -72,6 +72,8 @@ interface TopicProgressPanelProps {
   onOpenImage: (images: RadarImageRef[], index: number, title: string) => void;
   onOpenSuggestModal: () => void;
   onTogglePinTopic: (topic: TopicDto) => Promise<void>;
+  onChangeTopicStatus: (topic: TopicDto, nextStatus: TopicStatus) => Promise<void>;
+  updatingStatusTopicIds: Record<string, boolean>;
   onReorderTopic: (payload: ReorderTopicRequest) => Promise<void>;
   onViewModeChange?: (mode: TopicViewMode) => void;
   toLingxiUrl: (url: string) => string;
@@ -148,6 +150,8 @@ export default function TopicProgressPanel({
   onOpenImage,
   onOpenSuggestModal,
   onTogglePinTopic,
+  onChangeTopicStatus,
+  updatingStatusTopicIds,
   onReorderTopic,
   onViewModeChange,
   toLingxiUrl,
@@ -628,13 +632,7 @@ export default function TopicProgressPanel({
 
   const handleChangeTopicStatus = async (tp: TopicDto, nextStatus: TopicStatus) => {
     setPanelError('');
-    try {
-      await radarApi.updateTopic(tp.id, { status: nextStatus });
-      await onBoardRefresh();
-    } catch (err) {
-      logger.error('更新事项状态失败', err);
-      setPanelError('更新事项状态失败，请重试');
-    }
+    await onChangeTopicStatus(tp, nextStatus);
   };
 
   const handleConfirmMerge = async (sourceId: string) => {
@@ -1547,10 +1545,11 @@ export default function TopicProgressPanel({
                         <select
                           aria-label="修改事项状态"
                           value={tp.status}
+                          disabled={Boolean(updatingStatusTopicIds[tp.id])}
                           onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                             void handleChangeTopicStatus(tp, e.target.value as TopicStatus)
                           }
-                          className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB]"
+                          className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] outline-none focus:border-[#2563EB] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <option value="active">推进中</option>
                           <option value="blocked">有卡点</option>
@@ -1954,10 +1953,11 @@ export default function TopicProgressPanel({
                               <select
                                 aria-label="修改子需求状态"
                                 value={child.status}
+                                disabled={Boolean(updatingStatusTopicIds[child.id])}
                                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                                   void handleChangeTopicStatus(child, e.target.value as TopicStatus)
                                 }
-                                className="h-6 cursor-pointer rounded border border-[#E2E8F0] bg-white px-1.5 text-[11px] text-[#1E293B]"
+                                className="h-6 cursor-pointer rounded border border-[#E2E8F0] bg-white px-1.5 text-[11px] text-[#1E293B] disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 <option value="active">推进中</option>
                                 <option value="blocked">有卡点</option>
@@ -2200,16 +2200,7 @@ export default function TopicProgressPanel({
 
           {tpTodoEntries.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs text-[#64748B]">
-              <span>该事项下暂无剩余待办。</span>
-              {tp.status !== 'done' ? (
-                <button
-                  type="button"
-                  onClick={() => void handleChangeTopicStatus(tp, 'done')}
-                  className="cursor-pointer rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#059669] hover:border-[#059669] hover:bg-[#ECFDF5]"
-                >
-                  标记事项已完结
-                </button>
-              ) : null}
+              <span>该事项下暂无剩余待办（如需完结请在状态下拉框手动切换）。</span>
             </div>
           ) : (
             <>
@@ -3633,10 +3624,11 @@ export default function TopicProgressPanel({
                             <select
                               aria-label="修改事项状态"
                               value={cardTp.status}
+                              disabled={Boolean(updatingStatusTopicIds[cardTp.id])}
                               onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                                 void handleChangeTopicStatus(cardTp, e.target.value as TopicStatus)
                               }
-                              className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B]"
+                              className="h-7 cursor-pointer rounded-md border border-[#E2E8F0] bg-white px-2 text-xs text-[#1E293B] disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               <option value="active">推进中</option>
                               <option value="blocked">有卡点</option>

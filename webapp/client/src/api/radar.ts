@@ -103,6 +103,7 @@ export async function fetchBoard(): Promise<BoardResponse> {
       axiosForBackend<BoardResponse>({
         url: '/api/radar/board',
         method: 'GET',
+        params: { _t: Date.now() },
       }),
     );
     return res.data;

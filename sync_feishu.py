@@ -461,7 +461,7 @@ def build_upsert_sql(
             if not tkey or not tname:
                 continue
             tstatus = str(tp.get("status", "suggested") or "suggested")
-            if tstatus not in ("active", "blocked", "on_hold", "done", "suggested"):
+            if tstatus not in ("active", "blocked", "on_hold", "suggested"):
                 tstatus = "suggested"
             topic_vals.append(
                 "("

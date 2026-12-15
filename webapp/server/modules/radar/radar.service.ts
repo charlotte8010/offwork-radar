@@ -2322,10 +2322,8 @@ export class RadarService {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
     const rawStatus = typeof obj.suggestedStatus === 'string' ? obj.suggestedStatus : 'active';
-    const suggestedStatus: 'active' | 'blocked' | 'on_hold' | 'done' =
-      rawStatus === 'blocked' || rawStatus === 'on_hold' || rawStatus === 'done'
-        ? rawStatus
-        : 'active';
+    const suggestedStatus: 'active' | 'blocked' | 'on_hold' =
+      rawStatus === 'blocked' || rawStatus === 'on_hold' ? rawStatus : 'active';
 
     const keywords: string[] = Array.isArray(obj.keywords)
       ? obj.keywords
@@ -2773,7 +2771,7 @@ export class RadarService {
 
     let engine = 'cloud-rule';
     let suggestedSummary = '';
-    let suggestedStatus: 'active' | 'blocked' | 'on_hold' | 'done' = 'active';
+    let suggestedStatus: 'active' | 'blocked' | 'on_hold' = 'active';
     let suggestedLeadOwner = '';
     let suggestedContacts: TopicContact[] = [];
     const matchedTodos: TopicScanMatchedTodo[] = [];
@@ -2802,7 +2800,8 @@ export class RadarService {
         '你是工作看板整理助手。请根据目标事项标题 topic_name 和用户扫描要求 scan_prompt，从已有待办列表 todos 中挑出真正属于该具体事项的待办，禁止使用任何 Emoji。\n' +
         '严格相关性：如果存在 parent_name（例如父版本是「产品 V5.7」、当前子需求是「咨询师派单」），必须只挑选与当前具体子需求 topic_name 直接相关的待办，严禁把同版本下的其他无关需求待办混进来。\n' +
         '可读性排版规范：suggested_summary 禁止写成一大坨长段，包含多个要点时必须使用短句子，并用 \\n 换行配合「- 要点」列表分段呈现（每行 25-35 字内）。\n' +
-        '仅输出合法 JSON：{"suggested_summary":"简短句子或分段列表概括待办现状","suggested_status":"active|blocked|on_hold|done","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
+        '状态约束：suggested_status 仅可填 active、blocked 或 on_hold，禁止将事项建议为已完结（done），已完结只能由用户手动修改。\n' +
+        '仅输出合法 JSON：{"suggested_summary":"简短句子或分段列表概括待办现状","suggested_status":"active|blocked|on_hold","suggested_lead_owner":"","suggested_contacts":[{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}],"matched_todos":[{"todo_id":"必须来自输入","reason":"关联原因"}]}\n' +
         (rerollCount > 0
           ? `这是第 ${rerollCount} 次重新提炼（重 Roll），请换更贴合用户要求的角度筛选。\n`
           : '') +
@@ -2840,11 +2839,7 @@ export class RadarService {
             if (typeof parsed.suggested_summary === 'string') {
               suggestedSummary = parsed.suggested_summary.trim();
             }
-            if (
-              parsed.suggested_status === 'blocked' ||
-              parsed.suggested_status === 'on_hold' ||
-              parsed.suggested_status === 'done'
-            ) {
+            if (parsed.suggested_status === 'blocked' || parsed.suggested_status === 'on_hold') {
               suggestedStatus = parsed.suggested_status;
             }
             if (typeof parsed.suggested_lead_owner === 'string') {

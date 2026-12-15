@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -54,6 +55,7 @@ export class RadarController {
   constructor(private readonly radarService: RadarService) {}
 
   @Get('board')
+  @Header('Cache-Control', 'no-store, no-cache, must-revalidate')
   async getBoard(): Promise<BoardResponse> {
     return this.radarService.getBoard();
   }

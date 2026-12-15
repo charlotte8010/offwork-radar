@@ -391,7 +391,7 @@ export interface TopicScanPreviewDto {
   feishuChatCount: number;
   todosScannedCount: number;
   suggestedSummary: string;
-  suggestedStatus: 'active' | 'blocked' | 'on_hold' | 'done';
+  suggestedStatus: 'active' | 'blocked' | 'on_hold';
   suggestedLeadOwner: string;
   suggestedContacts: TopicContact[];
   proposedLogs: TopicScanProposedLog[];
