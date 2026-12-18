@@ -3,6 +3,11 @@ import { axiosForBackend } from '@lark-apaas/client-toolkit/utils/getAxiosForBac
 import type {
   ApplyTopicScanRequest,
   ApplyTopicScanResponse,
+  AssistantExecuteRequest,
+  AssistantExecuteResponse,
+  AssistantFeishuSearchJobDto,
+  AssistantPlanRequest,
+  AssistantPlanResponse,
   BoardResponse,
   CategoriesResponse,
   CreateCategoryRequest,
@@ -23,6 +28,7 @@ import type {
   ReorderTopicResponse,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
+  StartAssistantFeishuSearchRequest,
   StartTopicScanRequest,
   SyncStatusDto,
   TestLlmConfigRequest,
@@ -509,6 +515,68 @@ export async function applyTopicScan(
     return res.data;
   } catch (error) {
     logger.error('应用事项扫描结果失败', error);
+    throw error;
+  }
+}
+
+export async function planAssistant(payload: AssistantPlanRequest): Promise<AssistantPlanResponse> {
+  try {
+    const res = await axiosForBackend<AssistantPlanResponse>({
+      url: '/api/radar/assistant/plan',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('AI 工作台规划失败', error);
+    throw error;
+  }
+}
+
+export async function executeAssistant(
+  payload: AssistantExecuteRequest,
+): Promise<AssistantExecuteResponse> {
+  try {
+    const res = await axiosForBackend<AssistantExecuteResponse>({
+      url: '/api/radar/assistant/execute',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('AI 工作台执行变更失败', error);
+    throw error;
+  }
+}
+
+export async function startAssistantFeishuSearch(
+  payload: StartAssistantFeishuSearchRequest,
+): Promise<AssistantFeishuSearchJobDto> {
+  try {
+    const res = await axiosForBackend<AssistantFeishuSearchJobDto>({
+      url: '/api/radar/assistant/feishu-search/start',
+      method: 'POST',
+      data: payload,
+    });
+    return res.data;
+  } catch (error) {
+    logger.error('发起 AI 工作台飞书检索失败', error);
+    throw error;
+  }
+}
+
+export async function fetchAssistantFeishuSearchStatus(): Promise<AssistantFeishuSearchJobDto> {
+  try {
+    const res = await withTransientRetry(() =>
+      axiosForBackend<AssistantFeishuSearchJobDto>({
+        url: '/api/radar/assistant/feishu-search/status',
+        method: 'GET',
+        params: { _t: Date.now() },
+      }),
+    );
+    return res.data;
+  } catch (error) {
+    logger.error('查询 AI 工作台飞书检索状态失败', error);
     throw error;
   }
 }

@@ -3,6 +3,17 @@ import { DRIZZLE_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
   ApplyTopicScanResponse,
+  AssistantAllowedTopicStatus,
+  AssistantExecuteItemResult,
+  AssistantExecuteResponse,
+  AssistantFeishuAction,
+  AssistantFeishuDocBrief,
+  AssistantFeishuMessageBrief,
+  AssistantFeishuSearchJobDto,
+  AssistantFeishuSearchResultDto,
+  AssistantOperation,
+  AssistantOperationType,
+  AssistantPlanResponse,
   BoardResponse,
   CategoriesResponse,
   CoreGroupInfo,
@@ -40,6 +51,9 @@ import {
 import { radarItem, radarMeta, radarTopic, radarTopicLog } from '@server/database/schema';
 import {
   ApplyTopicScanDto,
+  AssistantExecuteDto,
+  AssistantOperationDto,
+  AssistantPlanDto,
   CreateRadarItemDto,
   CreateTopicDto,
   CreateTopicLogDto,
@@ -47,6 +61,7 @@ import {
   ReorderTopicDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
+  StartAssistantFeishuSearchDto,
   StartTopicScanDto,
   TestLlmConfigDto,
   UpdateLlmConfigDto,
@@ -66,6 +81,7 @@ const DEFAULT_CATEGORIES: readonly string[] = [
 const CATEGORIES_META_KEY = 'categories';
 const SYNC_REQUEST_META_KEY = 'sync_request';
 const TOPIC_SCAN_META_KEY = 'topic_scan_request';
+const ASSISTANT_FEISHU_META_KEY = 'assistant_feishu_search';
 const LLM_CONFIG_META_KEY = 'llm_config';
 const PINNED_META_KEY = 'pinned_ids';
 const TOPIC_PARENTS_META_KEY = 'topic_parents';
@@ -3155,5 +3171,903 @@ export class RadarService {
       todosLinked,
       todosCreated,
     };
+  }
+
+  private sanitizeAssistantFeishuResult(raw: unknown): AssistantFeishuSearchResultDto | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const queries = Array.isArray(obj.queries)
+      ? obj.queries
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 60))
+          .slice(0, 8)
+      : [];
+    const warnings = Array.isArray(obj.warnings)
+      ? obj.warnings
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 200))
+          .slice(0, 10)
+      : [];
+    const messages: AssistantFeishuMessageBrief[] = [];
+    if (Array.isArray(obj.messages)) {
+      for (const item of obj.messages) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const content = typeof r.content === 'string' ? r.content.trim().slice(0, 500) : '';
+        if (!content) continue;
+        messages.push({
+          chatName: typeof r.chatName === 'string' ? r.chatName.trim().slice(0, 120) : '飞书会话',
+          sender: typeof r.sender === 'string' ? r.sender.trim().slice(0, 60) : '同事',
+          time: typeof r.time === 'string' ? r.time.trim().slice(0, 40) : '',
+          content,
+          sourceUrl: typeof r.sourceUrl === 'string' ? r.sourceUrl.trim().slice(0, 800) : '',
+        });
+        if (messages.length >= 90) break;
+      }
+    }
+    const docs: AssistantFeishuDocBrief[] = [];
+    if (Array.isArray(obj.docs)) {
+      for (const item of obj.docs) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const url = typeof r.url === 'string' ? r.url.trim().slice(0, 800) : '';
+        if (!url) continue;
+        docs.push({
+          title: typeof r.title === 'string' && r.title.trim() ? r.title.trim().slice(0, 160) : url,
+          url,
+        });
+        if (docs.length >= 10) break;
+      }
+    }
+    return {
+      queries,
+      personName: typeof obj.personName === 'string' ? obj.personName.trim().slice(0, 80) : '',
+      chatName: typeof obj.chatName === 'string' ? obj.chatName.trim().slice(0, 120) : '',
+      lookbackDays:
+        typeof obj.lookbackDays === 'number' && Number.isFinite(obj.lookbackDays)
+          ? Math.max(1, Math.min(60, Math.round(obj.lookbackDays)))
+          : 7,
+      messageCount:
+        typeof obj.messageCount === 'number' && Number.isFinite(obj.messageCount)
+          ? Math.max(0, Math.round(obj.messageCount))
+          : messages.length,
+      chatCount:
+        typeof obj.chatCount === 'number' && Number.isFinite(obj.chatCount)
+          ? Math.max(0, Math.round(obj.chatCount))
+          : 0,
+      messages,
+      docs,
+      warnings,
+    };
+  }
+
+  private parseAssistantFeishuJob(rawJson: string): AssistantFeishuSearchJobDto {
+    const empty: AssistantFeishuSearchJobDto = {
+      requestId: '',
+      status: 'idle',
+      queries: [],
+      personName: '',
+      chatName: '',
+      lookbackDays: 7,
+      requestedAt: '',
+      startedAt: '',
+      finishedAt: '',
+      message: '',
+      result: null,
+    };
+    if (!rawJson) return empty;
+    try {
+      const parsed: unknown = JSON.parse(rawJson);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
+      const obj = parsed as Record<string, unknown>;
+      const rawStatus = typeof obj.status === 'string' ? obj.status : 'idle';
+      return {
+        requestId: typeof obj.requestId === 'string' ? obj.requestId : '',
+        status: isTopicScanStatus(rawStatus) ? rawStatus : 'idle',
+        queries: Array.isArray(obj.queries)
+          ? obj.queries
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 60))
+              .slice(0, 5)
+          : [],
+        personName: typeof obj.personName === 'string' ? obj.personName : '',
+        chatName: typeof obj.chatName === 'string' ? obj.chatName : '',
+        lookbackDays:
+          typeof obj.lookbackDays === 'number' && Number.isFinite(obj.lookbackDays)
+            ? Math.max(1, Math.min(60, Math.round(obj.lookbackDays)))
+            : 7,
+        requestedAt: typeof obj.requestedAt === 'string' ? obj.requestedAt : '',
+        startedAt: typeof obj.startedAt === 'string' ? obj.startedAt : '',
+        finishedAt: typeof obj.finishedAt === 'string' ? obj.finishedAt : '',
+        message: typeof obj.message === 'string' ? obj.message : '',
+        result: this.sanitizeAssistantFeishuResult(obj.result),
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  private async saveAssistantFeishuJob(
+    job: AssistantFeishuSearchJobDto,
+  ): Promise<AssistantFeishuSearchJobDto> {
+    const serialized = JSON.stringify(job);
+    const tsDisplay = job.finishedAt || job.startedAt || job.requestedAt;
+    await this.db
+      .insert(radarMeta)
+      .values({
+        metaKey: ASSISTANT_FEISHU_META_KEY,
+        lastRunDisplay: tsDisplay,
+        windowLabel: job.status,
+        coreGroupsJson: serialized,
+      })
+      .onConflictDoUpdate({
+        target: radarMeta.metaKey,
+        set: {
+          lastRunDisplay: tsDisplay,
+          windowLabel: job.status,
+          coreGroupsJson: serialized,
+          updatedAt: new Date(),
+        },
+      });
+    return job;
+  }
+
+  async getAssistantFeishuSearchStatus(): Promise<AssistantFeishuSearchJobDto> {
+    const rows: RadarMetaRow[] = await this.db
+      .select()
+      .from(radarMeta)
+      .where(eq(radarMeta.metaKey, ASSISTANT_FEISHU_META_KEY))
+      .limit(1);
+    if (!rows[0]) return this.parseAssistantFeishuJob('');
+    const job = this.parseAssistantFeishuJob(rows[0].coreGroupsJson);
+    const nowMs = Date.now();
+    if (job.status === 'running' && job.startedAt) {
+      const elapsed = nowMs - new Date(job.startedAt).getTime();
+      if (Number.isFinite(elapsed) && elapsed > SYNC_RUNNING_STALE_MS) {
+        return this.saveAssistantFeishuJob({
+          ...job,
+          status: 'error',
+          finishedAt: new Date(nowMs).toISOString(),
+          message: '飞书定向检索超时（超过 4 分钟未响应）',
+        });
+      }
+    }
+    if (job.status === 'pending' && job.requestedAt) {
+      const elapsed = nowMs - new Date(job.requestedAt).getTime();
+      if (Number.isFinite(elapsed) && elapsed > SYNC_PENDING_STALE_MS * 2) {
+        return this.saveAssistantFeishuJob({
+          ...job,
+          status: 'error',
+          finishedAt: new Date(nowMs).toISOString(),
+          message: '电脑端同步守护进程未响应（请确认公司电脑在线且后台进程已启动）',
+        });
+      }
+    }
+    return job;
+  }
+
+  async startAssistantFeishuSearch(
+    dto: StartAssistantFeishuSearchDto,
+  ): Promise<AssistantFeishuSearchJobDto> {
+    const queries = Array.isArray(dto.queries)
+      ? dto.queries
+          .map((q) => q.trim().slice(0, 60))
+          .filter((q) => q.length > 0)
+          .slice(0, 5)
+      : [];
+    const personName = (dto.personName ?? '').trim().slice(0, 80);
+    const chatName = (dto.chatName ?? '').trim().slice(0, 120);
+    if (queries.length === 0 && !personName && !chatName) {
+      throw new BadRequestException('请至少提供检索关键词、联系人或群名称');
+    }
+
+    const nowMs = Date.now();
+    const job: AssistantFeishuSearchJobDto = {
+      requestId: `afeishu_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+      status: 'pending',
+      queries,
+      personName,
+      chatName,
+      lookbackDays: dto.lookbackDays ?? 7,
+      requestedAt: new Date(nowMs).toISOString(),
+      startedAt: '',
+      finishedAt: '',
+      message: '已下发飞书检索请求，等待电脑端搜索近期聊天记录...',
+      result: null,
+    };
+    await this.saveAssistantFeishuJob(job);
+    this.logger.log(
+      `Queued assistant Feishu search ${job.requestId} (person=${personName}, chat=${chatName}, queries=${queries.join(',')})`,
+    );
+    return job;
+  }
+
+  private sanitizeAssistantTopicStatus(raw: unknown): AssistantAllowedTopicStatus | undefined {
+    if (raw === 'blocked' || raw === 'on_hold' || raw === 'active') return raw;
+    if (raw === 'done') return 'active';
+    return undefined;
+  }
+
+  async planAssistant(dto: AssistantPlanDto): Promise<AssistantPlanResponse> {
+    const userMessage = dto.message.trim();
+    if (!userMessage) {
+      throw new BadRequestException('请输入工作台指令');
+    }
+
+    const storedLlm = await this.getStoredLlmConfig();
+    const endpoint = this.normalizeChatCompletionsUrl(storedLlm.apiBase);
+    if (!storedLlm.apiKey || !endpoint || !/^https?:\/\//i.test(endpoint) || !storedLlm.model) {
+      throw new BadRequestException('请先点击顶部「模型设置」配置大模型 API Key 与模型');
+    }
+
+    const board = await this.getBoard();
+    const formalTopics = board.topics.filter((t) => t.status !== 'suggested');
+    const topicNameById = new Map<string, string>(formalTopics.map((t) => [t.id, t.name]));
+    const validItemIds = new Set<string>([
+      ...board.standup.map((s) => s.id),
+      ...board.todos.map((t) => t.id),
+    ]);
+    const validTopicIds = new Set<string>(formalTopics.map((t) => t.id));
+
+    const activeStandup = board.standup
+      .filter((s) => !s.done)
+      .slice(0, 35)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        category: s.category,
+        subTag: s.subTag,
+        priority: s.priority,
+        dueDate: s.dueDate,
+        askWho: s.askWho,
+        prepare: s.prepare,
+        topicId: s.topicId,
+      }));
+
+    const activeTodos = board.todos
+      .filter((t) => !t.done)
+      .slice(0, 120)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        category: t.category,
+        subTag: t.subTag,
+        priority: t.priority,
+        dueDate: t.dueDate,
+        askWho: t.askWho,
+        prepare: t.prepare,
+        onHold: Boolean(t.onHold),
+        pinned: Boolean(t.pinned),
+        topicId: t.topicId,
+        topicName: t.topicId ? (topicNameById.get(t.topicId) ?? '') : '',
+      }));
+
+    const topicContext = formalTopics.map((t) => ({
+      id: t.id,
+      name: t.name,
+      parentId: t.parentId,
+      parentName: t.parentId ? (topicNameById.get(t.parentId) ?? '') : '',
+      category: t.category,
+      status: t.status,
+      leadOwner: t.leadOwner,
+      contacts: t.contacts,
+      summary: t.summary.slice(0, 220),
+      recentLogs: t.logs.slice(0, 3).map((lg) => ({
+        logDate: lg.logDate,
+        content: lg.content.slice(0, 180),
+      })),
+    }));
+
+    const hasFeishuCtx = Boolean(dto.feishuContext);
+    const contextPayload = {
+      today: this.getTodayCnDate(),
+      categories: board.categories,
+      has_feishu_context: hasFeishuCtx,
+      standup: activeStandup,
+      todos: activeTodos,
+      topics: topicContext,
+      feishu_context: dto.feishuContext ?? null,
+    };
+
+    const systemPrompt =
+      '你是用户的「早会与待办看板 AI 工作台助手」。你只能通过输出合法 JSON 来回答问题、触发飞书操作，或生成可供用户勾选确认的看板变更提案。\n' +
+      '核心铁律：\n' +
+      '1. 绝对禁止输出任何 Emoji；禁止输出 Markdown 代码块标记以外的多余文本，只返回一个完整合法 JSON 对象。\n' +
+      '2. 回复与内容必须使用简体中文，语言精炼，多要点时用短句子配「- 要点」换行列表（每行 25-35 字内）。\n' +
+      '3. 硬性安全护栏：\n' +
+      '   - 禁止删除任何待办或事项；\n' +
+      '   - 禁止将任何事项的 status 设为 "done"（已完结只能由用户手动切换；事项 status 仅允许 "active"|"blocked"|"on_hold"）；\n' +
+      '   - 更新既有待办/事项时，item_id / topic_id 必须严格来自输入 standup / todos / topics 的真实 UUID，绝不可编造。\n' +
+      '4. 飞书协同判断：\n' +
+      '   - 如果用户明确要求“同步飞书 / 拉取最新飞书全量消息”，令 feishu_action={"type":"full_sync","reason":"..."} 且 operations=[]。\n' +
+      '   - 如果用户要求去飞书查询某人聊天、某群聊、某话题最新沟通内容（例如“查最近7天我和张靖聊了什么”），且 has_feishu_context 为 false，则令 feishu_action={"type":"search_feishu","queries":["关键词1"],"person_name":"人名或空","chat_name":"群名或空","lookback_days":7,"reason":"..."}，并将 operations=[]。\n' +
+      '   - 如果 has_feishu_context 为 true，严禁再触发 feishu_action（必须置为 null），请直接结合 feishu_context 与现有看板生成最终答复与 operations。\n' +
+      '   - 如果用户只是查询看板现状、新增/修改/挂起/归类待办或拆分事项，feishu_action 置为 null。\n' +
+      '5. 返回 JSON 结构：\n' +
+      '{\n' +
+      '  "reply": "给用户的中文答复，简要说明结论或本批变更思路",\n' +
+      '  "feishu_action": null 或 {"type":"full_sync","reason":"..."} 或 {"type":"search_feishu","queries":[],"person_name":"","chat_name":"","lookback_days":7,"reason":"..."},\n' +
+      '  "operations": [\n' +
+      '    {\n' +
+      '      "type": "create_item"|"update_item"|"create_topic"|"update_topic"|"add_topic_log",\n' +
+      '      "summary": "1句话清晰描述这条改动，用于给用户预览勾选",\n' +
+      '      // create_item: section("todo"|"standup"), title, category, sub_tag, priority("high"|"medium"|"low"), due_date, prepare, ask_who, topic_id(可空), topic_ref_name(要关联的新建或已有事项名), source_label, source_url\n' +
+      '      // update_item: item_id(必填真实id), title, category, sub_tag, priority, due_date, prepare, ask_who, topic_id, topic_ref_name, on_hold(boolean), done(boolean), pinned(boolean) — 仅填需要修改的字段\n' +
+      '      // create_topic: name, category, parent_id(可空), parent_ref_name(父事项名), status("active"|"blocked"|"on_hold"), summary, lead_owner, contacts([{"role":"前端|后端|教研|UI|产品|投放|其他","name":"姓名"}])\n' +
+      '      // update_topic: topic_id(必填真实id), name, category, parent_id, parent_ref_name, status("active"|"blocked"|"on_hold"), summary, lead_owner, contacts — 仅填需要修改的字段\n' +
+      '      // add_topic_log: topic_id(或 topic_ref_name), log_date("YYYY-MM-DD"), content, source_label, source_url\n' +
+      '    }\n' +
+      '  ]\n' +
+      '}';
+
+    const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      { role: 'system', content: systemPrompt },
+    ];
+    if (Array.isArray(dto.history)) {
+      for (const h of dto.history.slice(-8)) {
+        const clean = h.content.trim();
+        if (!clean) continue;
+        chatMessages.push({
+          role: h.role === 'assistant' ? 'assistant' : 'user',
+          content: clean.slice(0, 1500),
+        });
+      }
+    }
+    chatMessages.push({
+      role: 'user',
+      content:
+        `当前看板与上下文数据（JSON）：\n${JSON.stringify(contextPayload)}\n\n` +
+        `用户当前指令：\n${userMessage}`,
+    });
+
+    const controller = new AbortController();
+    const timeoutMs = Math.max(15000, Math.min(90000, storedLlm.timeoutSec * 1000));
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${storedLlm.apiKey}`,
+          'User-Agent': 'OffworkRadar/1.0',
+        },
+        body: JSON.stringify({
+          model: storedLlm.model,
+          messages: chatMessages,
+          temperature: 0.2,
+        }),
+        signal: controller.signal,
+      });
+
+      const rawText = await resp.text();
+      if (!resp.ok) {
+        const cleanErr = rawText.replaceAll(storedLlm.apiKey, '***').slice(0, 220);
+        throw new BadRequestException(`大模型请求失败（HTTP ${resp.status}）：${cleanErr}`);
+      }
+
+      let outer: Record<string, unknown> = {};
+      try {
+        outer = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        throw new BadRequestException('大模型返回非 JSON 响应');
+      }
+
+      const choices = Array.isArray(outer.choices) ? outer.choices : [];
+      const first = choices[0] as Record<string, unknown> | undefined;
+      const msgObj = first?.message as Record<string, unknown> | undefined;
+      const content = typeof msgObj?.content === 'string' ? msgObj.content.trim() : '';
+      if (!content) {
+        throw new BadRequestException('大模型返回内容为空，请重试或检查模型设置');
+      }
+
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return {
+          reply: content.slice(0, 2000),
+          engine: `${storedLlm.provider}:${storedLlm.model}`,
+          feishuAction: null,
+          operations: [],
+          warnings: ['模型未返回结构化 JSON，已按纯文本回复展示'],
+        };
+      }
+
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      } catch {
+        return {
+          reply: content.slice(0, 2000),
+          engine: `${storedLlm.provider}:${storedLlm.model}`,
+          feishuAction: null,
+          operations: [],
+          warnings: ['模型 JSON 解析失败，已按纯文本回复展示'],
+        };
+      }
+
+      const warnings: string[] = [];
+      let feishuAction: AssistantFeishuAction | null = null;
+      const rawFa = parsed.feishu_action;
+      if (!hasFeishuCtx && rawFa && typeof rawFa === 'object' && !Array.isArray(rawFa)) {
+        const fa = rawFa as Record<string, unknown>;
+        if (fa.type === 'full_sync') {
+          feishuAction = {
+            type: 'full_sync',
+            reason:
+              typeof fa.reason === 'string' && fa.reason.trim()
+                ? fa.reason.trim().slice(0, 200)
+                : '同步最新飞书消息并刷新看板',
+          };
+        } else if (fa.type === 'search_feishu') {
+          const queries = Array.isArray(fa.queries)
+            ? fa.queries
+                .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+                .map((q) => q.trim().slice(0, 60))
+                .slice(0, 5)
+            : [];
+          const personName =
+            typeof fa.person_name === 'string' ? fa.person_name.trim().slice(0, 80) : '';
+          const chatName =
+            typeof fa.chat_name === 'string' ? fa.chat_name.trim().slice(0, 120) : '';
+          if (queries.length > 0 || personName || chatName) {
+            const rawDays =
+              typeof fa.lookback_days === 'number' && Number.isFinite(fa.lookback_days)
+                ? Math.max(1, Math.min(60, Math.round(fa.lookback_days)))
+                : 7;
+            feishuAction = {
+              type: 'search_feishu',
+              queries,
+              personName: personName || undefined,
+              chatName: chatName || undefined,
+              lookbackDays: rawDays,
+              reason:
+                typeof fa.reason === 'string' && fa.reason.trim()
+                  ? fa.reason.trim().slice(0, 200)
+                  : '检索近期飞书沟通记录',
+            };
+          }
+        }
+      }
+
+      const operations: AssistantOperation[] = [];
+      const rawOps = Array.isArray(parsed.operations) ? parsed.operations : [];
+      for (let idx = 0; idx < rawOps.length && operations.length < 30; idx += 1) {
+        const entry = rawOps[idx];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const r = entry as Record<string, unknown>;
+        const rawType = typeof r.type === 'string' ? r.type.trim() : '';
+        if (
+          rawType !== 'create_item' &&
+          rawType !== 'update_item' &&
+          rawType !== 'create_topic' &&
+          rawType !== 'update_topic' &&
+          rawType !== 'add_topic_log'
+        ) {
+          continue;
+        }
+        const opType: AssistantOperationType = rawType;
+        const opId = `op_${Date.now()}_${idx}`;
+        const rawTopicId =
+          typeof r.topic_id === 'string' && validTopicIds.has(r.topic_id.trim())
+            ? r.topic_id.trim()
+            : undefined;
+        const rawParentId =
+          typeof r.parent_id === 'string' && validTopicIds.has(r.parent_id.trim())
+            ? r.parent_id.trim()
+            : undefined;
+        const rawTopicRef =
+          typeof r.topic_ref_name === 'string' ? r.topic_ref_name.trim().slice(0, 120) : undefined;
+        const rawParentRef =
+          typeof r.parent_ref_name === 'string' ? r.parent_ref_name.trim().slice(0, 120) : undefined;
+
+        if (opType === 'create_item') {
+          const title = typeof r.title === 'string' ? r.title.trim().slice(0, 500) : '';
+          if (!title) continue;
+          const section =
+            typeof r.section === 'string' && isRadarSection(r.section) ? r.section : 'todo';
+          const priority =
+            typeof r.priority === 'string' && isRadarPriority(r.priority) ? r.priority : 'medium';
+          operations.push({
+            opId,
+            type: 'create_item',
+            summary:
+              typeof r.summary === 'string' && r.summary.trim()
+                ? r.summary.trim().slice(0, 260)
+                : `新建${section === 'standup' ? '早会' : '待办'}：${title.slice(0, 48)}`,
+            section,
+            title,
+            category:
+              typeof r.category === 'string' && r.category.trim()
+                ? r.category.trim().slice(0, 64)
+                : '版本迭代',
+            subTag:
+              typeof r.sub_tag === 'string' && r.sub_tag.trim()
+                ? r.sub_tag.trim().slice(0, 64)
+                : '常规',
+            priority,
+            dueDate:
+              typeof r.due_date === 'string' && r.due_date.trim()
+                ? r.due_date.trim().slice(0, 32)
+                : '待定',
+            prepare: typeof r.prepare === 'string' ? r.prepare.trim().slice(0, 500) : '',
+            askWho: typeof r.ask_who === 'string' ? r.ask_who.trim().slice(0, 200) : '',
+            topicId: rawTopicId ?? null,
+            topicRefName: rawTopicRef,
+            sourceLabel:
+              typeof r.source_label === 'string' && r.source_label.trim()
+                ? r.source_label.trim().slice(0, 120)
+                : 'AI工作台',
+            sourceUrl: typeof r.source_url === 'string' ? r.source_url.trim().slice(0, 1000) : '',
+            sourceContext:
+              typeof r.source_context === 'string' ? r.source_context.trim().slice(0, 1800) : '',
+          });
+        } else if (opType === 'update_item') {
+          const itemId = typeof r.item_id === 'string' ? r.item_id.trim() : '';
+          if (!itemId || !validItemIds.has(itemId)) {
+            warnings.push(`跳过无效待办更新（未找到匹配 ID：${itemId || '空'}）`);
+            continue;
+          }
+          const op: AssistantOperation = {
+            opId,
+            type: 'update_item',
+            itemId,
+            summary:
+              typeof r.summary === 'string' && r.summary.trim()
+                ? r.summary.trim().slice(0, 260)
+                : '更新已有待办内容',
+          };
+          if (typeof r.title === 'string' && r.title.trim()) {
+            op.title = r.title.trim().slice(0, 500);
+          }
+          if (typeof r.category === 'string' && r.category.trim()) {
+            op.category = r.category.trim().slice(0, 64);
+          }
+          if (typeof r.sub_tag === 'string' && r.sub_tag.trim()) {
+            op.subTag = r.sub_tag.trim().slice(0, 64);
+          }
+          if (typeof r.priority === 'string' && isRadarPriority(r.priority)) {
+            op.priority = r.priority;
+          }
+          if (typeof r.due_date === 'string' && r.due_date.trim()) {
+            op.dueDate = r.due_date.trim().slice(0, 32);
+          }
+          if (typeof r.prepare === 'string') {
+            op.prepare = r.prepare.trim().slice(0, 500);
+          }
+          if (typeof r.ask_who === 'string') {
+            op.askWho = r.ask_who.trim().slice(0, 200);
+          }
+          if (rawTopicId !== undefined) {
+            op.topicId = rawTopicId;
+          } else if (r.topic_id === null) {
+            op.topicId = null;
+          }
+          if (rawTopicRef) op.topicRefName = rawTopicRef;
+          if (typeof r.on_hold === 'boolean') op.onHold = r.on_hold;
+          if (typeof r.done === 'boolean') op.done = r.done;
+          if (typeof r.pinned === 'boolean') op.pinned = r.pinned;
+          operations.push(op);
+        } else if (opType === 'create_topic') {
+          const name = typeof r.name === 'string' ? r.name.trim().slice(0, 120) : '';
+          if (!name) continue;
+          if (r.status === 'done') {
+            warnings.push(`事项「${name}」已拦截 AI 设定的已完结状态，自动调整为推进中`);
+          }
+          const contacts = Array.isArray(r.contacts)
+            ? this.sanitizeTopicContacts(r.contacts as TopicContact[])
+            : [];
+          operations.push({
+            opId,
+            type: 'create_topic',
+            summary:
+              typeof r.summary === 'string' && r.summary.trim()
+                ? r.summary.trim().slice(0, 260)
+                : `新建事项：${name}`,
+            name,
+            category:
+              typeof r.category === 'string' && r.category.trim()
+                ? r.category.trim().slice(0, 64)
+                : '版本迭代',
+            parentId: rawParentId ?? null,
+            parentRefName: rawParentRef,
+            status: this.sanitizeAssistantTopicStatus(r.status) ?? 'active',
+            topicSummary:
+              typeof r.topic_summary === 'string'
+                ? r.topic_summary.trim().slice(0, 1000)
+                : typeof r.summary_text === 'string'
+                  ? r.summary_text.trim().slice(0, 1000)
+                  : '',
+            leadOwner: typeof r.lead_owner === 'string' ? r.lead_owner.trim().slice(0, 120) : '',
+            contacts,
+          });
+        } else if (opType === 'update_topic') {
+          const topicTargetId = typeof r.topic_id === 'string' ? r.topic_id.trim() : '';
+          if (!topicTargetId || !validTopicIds.has(topicTargetId)) {
+            warnings.push(`跳过无效事项更新（未找到匹配 ID：${topicTargetId || '空'}）`);
+            continue;
+          }
+          if (r.status === 'done') {
+            warnings.push('已忽略 AI 将事项改为「已完结」的建议（已完结仅限手动修改）');
+          }
+          const op: AssistantOperation = {
+            opId,
+            type: 'update_topic',
+            topicTargetId,
+            summary:
+              typeof r.summary === 'string' && r.summary.trim()
+                ? r.summary.trim().slice(0, 260)
+                : '更新事项信息',
+          };
+          if (typeof r.name === 'string' && r.name.trim()) {
+            op.name = r.name.trim().slice(0, 120);
+          }
+          if (typeof r.category === 'string' && r.category.trim()) {
+            op.category = r.category.trim().slice(0, 64);
+          }
+          if (rawParentId !== undefined) {
+            op.parentId = rawParentId;
+          } else if (r.parent_id === null) {
+            op.parentId = null;
+          }
+          if (rawParentRef) op.parentRefName = rawParentRef;
+          const safeStatus = this.sanitizeAssistantTopicStatus(r.status);
+          if (safeStatus && r.status !== 'done') {
+            op.status = safeStatus;
+          }
+          if (typeof r.topic_summary === 'string') {
+            op.topicSummary = r.topic_summary.trim().slice(0, 1000);
+          }
+          if (typeof r.lead_owner === 'string') {
+            op.leadOwner = r.lead_owner.trim().slice(0, 120);
+          }
+          if (Array.isArray(r.contacts)) {
+            op.contacts = this.sanitizeTopicContacts(r.contacts as TopicContact[]);
+          }
+          operations.push(op);
+        } else if (opType === 'add_topic_log') {
+          const contentText = typeof r.content === 'string' ? r.content.trim().slice(0, 2000) : '';
+          if (!contentText) continue;
+          if (!rawTopicId && !rawTopicRef) continue;
+          const rawDate = typeof r.log_date === 'string' ? r.log_date.trim() : '';
+          const logDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : this.getTodayCnDate();
+          operations.push({
+            opId,
+            type: 'add_topic_log',
+            summary:
+              typeof r.summary === 'string' && r.summary.trim()
+                ? r.summary.trim().slice(0, 260)
+                : `补充进展记录（${logDate}）`,
+            topicId: rawTopicId,
+            topicRefName: rawTopicRef,
+            logDate,
+            content: contentText,
+            sourceLabel:
+              typeof r.source_label === 'string' && r.source_label.trim()
+                ? r.source_label.trim().slice(0, 120)
+                : 'AI工作台',
+            sourceUrl: typeof r.source_url === 'string' ? r.source_url.trim().slice(0, 1000) : '',
+          });
+        }
+      }
+
+      const replyText =
+        typeof parsed.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim().slice(0, 3000)
+          : operations.length > 0
+            ? `已为你整理 ${operations.length} 项待确认变更，请勾选核对后执行。`
+            : feishuAction
+              ? feishuAction.reason
+              : '已完成分析。';
+
+      return {
+        reply: replyText,
+        engine: `${storedLlm.provider}:${storedLlm.model}`,
+        feishuAction,
+        operations,
+        warnings,
+      };
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new BadRequestException(`AI 工作台规划失败：${msg.slice(0, 180)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async executeAssistantOperations(dto: AssistantExecuteDto): Promise<AssistantExecuteResponse> {
+    const existingTopics = await this.db
+      .select({ id: radarTopic.id, name: radarTopic.name, status: radarTopic.status })
+      .from(radarTopic)
+      .limit(300);
+
+    const topicIdByName = new Map<string, string>();
+    for (const tp of existingTopics) {
+      if (tp.status === 'suggested') continue;
+      const clean = tp.name.trim().toLowerCase();
+      if (clean && !topicIdByName.has(clean)) {
+        topicIdByName.set(clean, tp.id);
+      }
+    }
+
+    const resolveTopicId = (id?: string | null, refName?: string): string | null | undefined => {
+      if (id) return id;
+      if (refName) {
+        const matched = topicIdByName.get(refName.trim().toLowerCase());
+        if (matched) return matched;
+      }
+      return id === null ? null : undefined;
+    };
+
+    const weightOf = (op: AssistantOperationDto): number => {
+      if (op.type === 'create_topic') {
+        return op.parentRefName && !op.parentId ? 1 : 0;
+      }
+      if (op.type === 'update_topic') return 2;
+      if (op.type === 'create_item') return 3;
+      if (op.type === 'update_item') return 4;
+      return 5;
+    };
+
+    const ordered = [...dto.operations].sort((a, b) => weightOf(a) - weightOf(b));
+    const results: AssistantExecuteItemResult[] = [];
+    let appliedCount = 0;
+    let failedCount = 0;
+
+    for (const op of ordered) {
+      try {
+        if (op.type === 'create_topic') {
+          const name = (op.name ?? '').trim();
+          if (!name) throw new Error('事项名称不能为空');
+          const resolvedParentId = resolveTopicId(op.parentId, op.parentRefName) ?? null;
+          const created = await this.createTopic({
+            name,
+            category: (op.category ?? '版本迭代').trim() || '版本迭代',
+            parentId: resolvedParentId,
+            status: this.sanitizeAssistantTopicStatus(op.status) ?? 'active',
+            summary: (op.topicSummary ?? '').trim(),
+            leadOwner: (op.leadOwner ?? '').trim(),
+            contacts: op.contacts ?? [],
+          });
+          topicIdByName.set(name.toLowerCase(), created.id);
+          appliedCount += 1;
+          results.push({
+            opId: op.opId,
+            type: op.type,
+            ok: true,
+            summary: op.summary,
+            createdId: created.id,
+          });
+        } else if (op.type === 'update_topic') {
+          const targetId = (op.topicTargetId ?? '').trim();
+          if (!targetId) throw new Error('缺少目标事项 ID');
+          const resolvedParentId =
+            op.parentId !== undefined || op.parentRefName
+              ? resolveTopicId(op.parentId, op.parentRefName)
+              : undefined;
+          const updated = await this.updateTopic(targetId, {
+            ...(op.name !== undefined ? { name: op.name } : {}),
+            ...(op.category !== undefined ? { category: op.category } : {}),
+            ...(resolvedParentId !== undefined ? { parentId: resolvedParentId } : {}),
+            ...(op.status ? { status: this.sanitizeAssistantTopicStatus(op.status) } : {}),
+            ...(op.topicSummary !== undefined ? { summary: op.topicSummary } : {}),
+            ...(op.leadOwner !== undefined ? { leadOwner: op.leadOwner } : {}),
+            ...(op.contacts !== undefined ? { contacts: op.contacts } : {}),
+          });
+          topicIdByName.set(updated.name.trim().toLowerCase(), updated.id);
+          appliedCount += 1;
+          results.push({
+            opId: op.opId,
+            type: op.type,
+            ok: true,
+            summary: op.summary,
+            createdId: updated.id,
+          });
+        } else if (op.type === 'create_item') {
+          const title = (op.title ?? '').trim();
+          if (!title) throw new Error('待办内容不能为空');
+          const section = op.section === 'standup' ? 'standup' : 'todo';
+          const resolvedTopicId = resolveTopicId(op.topicId, op.topicRefName) ?? null;
+          const created = await this.createItem({
+            section,
+            title,
+            category: (op.category ?? '版本迭代').trim() || '版本迭代',
+            subTag: (op.subTag ?? '常规').trim() || '常规',
+            priority: op.priority ?? 'medium',
+            dueDate: (op.dueDate ?? '待定').trim() || '待定',
+            prepare: (op.prepare ?? '').trim(),
+            askWho: (op.askWho ?? '').trim(),
+            topicId: resolvedTopicId,
+          });
+          if (op.sourceLabel || op.sourceUrl || op.sourceContext) {
+            await this.db
+              .update(radarItem)
+              .set({
+                ...(op.sourceLabel ? { sourceLabel: op.sourceLabel.trim().slice(0, 120) } : {}),
+                ...(op.sourceUrl ? { sourceUrl: op.sourceUrl.trim().slice(0, 1000) } : {}),
+                ...(op.sourceContext
+                  ? { sourceContext: op.sourceContext.trim().slice(0, 2000) }
+                  : {}),
+              })
+              .where(eq(radarItem.id, created.id));
+          }
+          appliedCount += 1;
+          results.push({
+            opId: op.opId,
+            type: op.type,
+            ok: true,
+            summary: op.summary,
+            createdId: created.id,
+          });
+        } else if (op.type === 'update_item') {
+          const itemId = (op.itemId ?? '').trim();
+          if (!itemId) throw new Error('缺少目标待办 ID');
+          const resolvedTopicId =
+            op.topicId !== undefined || op.topicRefName
+              ? resolveTopicId(op.topicId, op.topicRefName)
+              : undefined;
+          const updated = await this.updateItem(itemId, {
+            ...(op.title !== undefined ? { title: op.title } : {}),
+            ...(op.category !== undefined ? { category: op.category } : {}),
+            ...(op.subTag !== undefined ? { subTag: op.subTag } : {}),
+            ...(op.priority !== undefined ? { priority: op.priority } : {}),
+            ...(op.dueDate !== undefined ? { dueDate: op.dueDate } : {}),
+            ...(op.prepare !== undefined ? { prepare: op.prepare } : {}),
+            ...(op.askWho !== undefined ? { askWho: op.askWho } : {}),
+            ...(resolvedTopicId !== undefined ? { topicId: resolvedTopicId } : {}),
+            ...(typeof op.onHold === 'boolean' ? { onHold: op.onHold } : {}),
+            ...(typeof op.done === 'boolean' ? { done: op.done } : {}),
+            ...(typeof op.pinned === 'boolean' ? { pinned: op.pinned } : {}),
+          });
+          appliedCount += 1;
+          results.push({
+            opId: op.opId,
+            type: op.type,
+            ok: true,
+            summary: op.summary,
+            createdId: updated.id,
+          });
+        } else if (op.type === 'add_topic_log') {
+          const targetTopicId = resolveTopicId(op.topicId, op.topicRefName);
+          if (!targetTopicId) throw new Error('未找到要追加进展的目标事项');
+          const content = (op.content ?? '').trim();
+          if (!content) throw new Error('进展内容不能为空');
+          const createdLog = await this.createTopicLog(targetTopicId, {
+            logDate: op.logDate || this.getTodayCnDate(),
+            content,
+            sourceType: 'manual',
+          });
+          if (op.sourceLabel || op.sourceUrl) {
+            await this.db
+              .update(radarTopicLog)
+              .set({
+                ...(op.sourceLabel ? { sourceLabel: op.sourceLabel.trim().slice(0, 120) } : {}),
+                ...(op.sourceUrl ? { sourceUrl: op.sourceUrl.trim().slice(0, 1000) } : {}),
+              })
+              .where(eq(radarTopicLog.id, createdLog.id));
+          }
+          appliedCount += 1;
+          results.push({
+            opId: op.opId,
+            type: op.type,
+            ok: true,
+            summary: op.summary,
+            createdId: createdLog.id,
+          });
+        }
+      } catch (err) {
+        failedCount += 1;
+        results.push({
+          opId: op.opId,
+          type: op.type,
+          ok: false,
+          summary: op.summary,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    this.logger.log(`Executed assistant operations: applied=${appliedCount}, failed=${failedCount}`);
+    return { appliedCount, failedCount, results };
   }
 }

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import type {
@@ -32,6 +33,7 @@ import type {
   UpdateRadarItemRequest,
 } from '@shared/api.interface';
 import { radarApi } from '@/api';
+import AiWorkbenchDrawer from './AiWorkbenchDrawer';
 import EditRadarItemModal, { type CreateTodoDefaults } from './EditRadarItemModal';
 import ImageLightboxModal from './ImageLightboxModal';
 import LlmSettingsModal from './LlmSettingsModal';
@@ -139,6 +141,7 @@ export default function RadarPage() {
   // Edit plan modal state
   const [editingItem, setEditingItem] = useState<RadarItemDto | null>(null);
   const [showLlmModal, setShowLlmModal] = useState<boolean>(false);
+  const [showAiWorkbench, setShowAiWorkbench] = useState<boolean>(false);
 
   // Global search state
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1546,6 +1549,14 @@ export default function RadarPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowAiWorkbench(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB] transition hover:bg-[#DBEAFE]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>AI 工作台</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowLlmModal(true)}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#1E293B]"
             >
@@ -2702,6 +2713,18 @@ export default function RadarPage() {
         />
       ) : null}
       {showLlmModal ? <LlmSettingsModal onClose={() => setShowLlmModal(false)} /> : null}
+      <AiWorkbenchDrawer
+        open={showAiWorkbench}
+        onClose={() => setShowAiWorkbench(false)}
+        onBoardRefresh={refreshBoardSilently}
+        onTriggerFeishuSync={handleTriggerFeishuSync}
+        syncStatus={syncStatus}
+        isRemoteSyncActive={isRemoteSyncActive}
+        onOpenLlmSettings={() => {
+          setShowAiWorkbench(false);
+          setShowLlmModal(true);
+        }}
+      />
     </div>
   );
 }

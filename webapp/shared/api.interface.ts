@@ -471,3 +471,147 @@ export interface ApplyTopicScanResponse {
   todosLinked: number;
   todosCreated: number;
 }
+
+export type AssistantChatRole = 'user' | 'assistant';
+
+export interface AssistantChatMessage {
+  role: AssistantChatRole;
+  content: string;
+}
+
+export type AssistantOperationType =
+  | 'create_item'
+  | 'update_item'
+  | 'create_topic'
+  | 'update_topic'
+  | 'add_topic_log';
+
+export type AssistantAllowedTopicStatus = 'active' | 'blocked' | 'on_hold';
+
+export interface AssistantOperation {
+  opId: string;
+  type: AssistantOperationType;
+  summary: string;
+  // create_item / update_item
+  itemId?: string;
+  section?: RadarSection;
+  title?: string;
+  category?: string;
+  subTag?: string;
+  priority?: RadarPriority;
+  dueDate?: string;
+  prepare?: string;
+  askWho?: string;
+  topicId?: string | null;
+  topicRefName?: string;
+  onHold?: boolean;
+  done?: boolean;
+  pinned?: boolean;
+  sourceLabel?: string;
+  sourceUrl?: string;
+  sourceContext?: string;
+  // create_topic / update_topic / add_topic_log
+  topicTargetId?: string;
+  name?: string;
+  parentId?: string | null;
+  parentRefName?: string;
+  status?: AssistantAllowedTopicStatus;
+  topicSummary?: string;
+  leadOwner?: string;
+  contacts?: TopicContact[];
+  logDate?: string;
+  content?: string;
+}
+
+export type AssistantFeishuAction =
+  | {
+      type: 'full_sync';
+      reason: string;
+    }
+  | {
+      type: 'search_feishu';
+      queries: string[];
+      personName?: string;
+      chatName?: string;
+      lookbackDays?: number;
+      reason: string;
+    };
+
+export interface AssistantFeishuMessageBrief {
+  chatName: string;
+  sender: string;
+  time: string;
+  content: string;
+  sourceUrl: string;
+}
+
+export interface AssistantFeishuDocBrief {
+  title: string;
+  url: string;
+}
+
+export interface AssistantFeishuSearchResultDto {
+  queries: string[];
+  personName: string;
+  chatName: string;
+  lookbackDays: number;
+  messageCount: number;
+  chatCount: number;
+  messages: AssistantFeishuMessageBrief[];
+  docs: AssistantFeishuDocBrief[];
+  warnings: string[];
+}
+
+export interface AssistantFeishuSearchJobDto {
+  requestId: string;
+  status: TopicScanStatus;
+  queries: string[];
+  personName: string;
+  chatName: string;
+  lookbackDays: number;
+  requestedAt: string;
+  startedAt: string;
+  finishedAt: string;
+  message: string;
+  result: AssistantFeishuSearchResultDto | null;
+}
+
+export interface StartAssistantFeishuSearchRequest {
+  queries?: string[];
+  personName?: string;
+  chatName?: string;
+  lookbackDays?: number;
+}
+
+export interface AssistantPlanRequest {
+  message: string;
+  history?: AssistantChatMessage[];
+  feishuContext?: AssistantFeishuSearchResultDto | null;
+}
+
+export interface AssistantPlanResponse {
+  reply: string;
+  engine: string;
+  feishuAction: AssistantFeishuAction | null;
+  operations: AssistantOperation[];
+  warnings: string[];
+}
+
+export interface AssistantExecuteRequest {
+  operations: AssistantOperation[];
+}
+
+export interface AssistantExecuteItemResult {
+  opId: string;
+  type: AssistantOperationType;
+  ok: boolean;
+  summary: string;
+  error?: string;
+  createdId?: string;
+}
+
+export interface AssistantExecuteResponse {
+  appliedCount: number;
+  failedCount: number;
+  results: AssistantExecuteItemResult[];
+}

@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -19,6 +20,13 @@ import {
 } from 'class-validator';
 import {
   ApplyTopicScanRequest,
+  AssistantChatMessage,
+  AssistantExecuteRequest,
+  AssistantFeishuDocBrief,
+  AssistantFeishuMessageBrief,
+  AssistantFeishuSearchResultDto,
+  AssistantOperation,
+  AssistantPlanRequest,
   CreateCategoryRequest,
   CreateRadarItemRequest,
   CreateTopicLogRequest,
@@ -33,6 +41,7 @@ import {
   ReorderTopicRequest,
   RestoreCategoryRequest,
   RestoreRadarItemRequest,
+  StartAssistantFeishuSearchRequest,
   StartTopicScanRequest,
   TOPIC_LOG_SOURCES,
   TOPIC_STATUSES,
@@ -798,4 +807,315 @@ export class ApplyTopicScanDto implements ApplyTopicScanRequest {
   @ValidateNested({ each: true })
   @Type(() => ApplyTopicScanNewTodoDto)
   newTodos!: ApplyTopicScanNewTodoDto[];
+}
+
+const ASSISTANT_OPERATION_TYPES = [
+  'create_item',
+  'update_item',
+  'create_topic',
+  'update_topic',
+  'add_topic_log',
+] as const;
+
+const ASSISTANT_ALLOWED_TOPIC_STATUSES = ['active', 'blocked', 'on_hold'] as const;
+
+export class AssistantChatMessageDto implements AssistantChatMessage {
+  @IsString()
+  @IsIn(['user', 'assistant'])
+  role!: 'user' | 'assistant';
+
+  @IsString()
+  @MaxLength(4000)
+  content!: string;
+}
+
+export class AssistantFeishuMessageBriefDto implements AssistantFeishuMessageBrief {
+  @IsString()
+  @MaxLength(160)
+  chatName!: string;
+
+  @IsString()
+  @MaxLength(80)
+  sender!: string;
+
+  @IsString()
+  @MaxLength(40)
+  time!: string;
+
+  @IsString()
+  @MaxLength(600)
+  content!: string;
+
+  @IsString()
+  @MaxLength(1000)
+  sourceUrl!: string;
+}
+
+export class AssistantFeishuDocBriefDto implements AssistantFeishuDocBrief {
+  @IsString()
+  @MaxLength(200)
+  title!: string;
+
+  @IsString()
+  @MaxLength(1000)
+  url!: string;
+}
+
+export class AssistantFeishuSearchResultInputDto implements AssistantFeishuSearchResultDto {
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  queries!: string[];
+
+  @IsString()
+  @MaxLength(100)
+  personName!: string;
+
+  @IsString()
+  @MaxLength(160)
+  chatName!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  lookbackDays!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  messageCount!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  chatCount!: number;
+
+  @IsArray()
+  @ArrayMaxSize(120)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantFeishuMessageBriefDto)
+  messages!: AssistantFeishuMessageBriefDto[];
+
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantFeishuDocBriefDto)
+  docs!: AssistantFeishuDocBriefDto[];
+
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  warnings!: string[];
+}
+
+export class StartAssistantFeishuSearchDto implements StartAssistantFeishuSearchRequest {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  queries?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  personName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  chatName?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  lookbackDays?: number;
+}
+
+export class AssistantPlanDto implements AssistantPlanRequest {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  message!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantChatMessageDto)
+  history?: AssistantChatMessageDto[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AssistantFeishuSearchResultInputDto)
+  feishuContext?: AssistantFeishuSearchResultInputDto | null;
+}
+
+export class AssistantOperationDto implements AssistantOperation {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  opId!: string;
+
+  @IsString()
+  @IsIn(ASSISTANT_OPERATION_TYPES)
+  type!: 'create_item' | 'update_item' | 'create_topic' | 'update_topic' | 'add_topic_log';
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(300)
+  summary!: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @ValidateIf((_, v: unknown) => v !== undefined && v !== null)
+  @IsUUID()
+  itemId?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(RADAR_SECTIONS)
+  section?: 'standup' | 'todo';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  subTag?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(RADAR_PRIORITIES)
+  priority?: 'high' | 'medium' | 'low';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  dueDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  prepare?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  askWho?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  topicId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  topicRefName?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  onHold?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  done?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  pinned?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  sourceLabel?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  sourceUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  sourceContext?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @ValidateIf((_, v: unknown) => v !== undefined && v !== null)
+  @IsUUID()
+  topicTargetId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? null : value))
+  @ValidateIf((_, v: unknown) => v !== null && v !== undefined)
+  @IsUUID()
+  parentId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  parentRefName?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(ASSISTANT_ALLOWED_TOPIC_STATUSES)
+  status?: 'active' | 'blocked' | 'on_hold';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  topicSummary?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  leadOwner?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => TopicContactDto)
+  contacts?: TopicContactDto[];
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '日期格式需为 YYYY-MM-DD' })
+  logDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  content?: string;
+}
+
+export class AssistantExecuteDto implements AssistantExecuteRequest {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantOperationDto)
+  operations!: AssistantOperationDto[];
 }

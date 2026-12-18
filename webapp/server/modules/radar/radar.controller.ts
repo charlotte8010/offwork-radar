@@ -13,6 +13,9 @@ import {
 import { NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
 import {
   ApplyTopicScanResponse,
+  AssistantExecuteResponse,
+  AssistantFeishuSearchJobDto,
+  AssistantPlanResponse,
   BoardResponse,
   CategoriesResponse,
   DeleteCategoryResponse,
@@ -31,6 +34,8 @@ import {
 } from '@shared/api.interface';
 import {
   ApplyTopicScanDto,
+  AssistantExecuteDto,
+  AssistantPlanDto,
   CreateCategoryDto,
   CreateRadarItemDto,
   CreateTopicDto,
@@ -41,6 +46,7 @@ import {
   ReorderTopicDto,
   RestoreCategoryDto,
   RestoreRadarItemDto,
+  StartAssistantFeishuSearchDto,
   StartTopicScanDto,
   TestLlmConfigDto,
   UpdateLlmConfigDto,
@@ -229,5 +235,31 @@ export class RadarController {
   @Post('topic-scan/apply')
   async applyTopicScan(@Body() dto: ApplyTopicScanDto): Promise<ApplyTopicScanResponse> {
     return this.radarService.applyTopicScan(dto);
+  }
+
+  @NeedLogin()
+  @Post('assistant/plan')
+  async planAssistant(@Body() dto: AssistantPlanDto): Promise<AssistantPlanResponse> {
+    return this.radarService.planAssistant(dto);
+  }
+
+  @NeedLogin()
+  @Post('assistant/execute')
+  async executeAssistant(@Body() dto: AssistantExecuteDto): Promise<AssistantExecuteResponse> {
+    return this.radarService.executeAssistantOperations(dto);
+  }
+
+  @NeedLogin()
+  @Post('assistant/feishu-search/start')
+  async startAssistantFeishuSearch(
+    @Body() dto: StartAssistantFeishuSearchDto,
+  ): Promise<AssistantFeishuSearchJobDto> {
+    return this.radarService.startAssistantFeishuSearch(dto);
+  }
+
+  @Get('assistant/feishu-search/status')
+  @Header('Cache-Control', 'no-store, no-cache, must-revalidate')
+  async getAssistantFeishuSearchStatus(): Promise<AssistantFeishuSearchJobDto> {
+    return this.radarService.getAssistantFeishuSearchStatus();
   }
 }

@@ -9,6 +9,7 @@ import os
 import time
 from typing import Any
 
+from assistant_feishu import run_assistant_feishu_search
 from collector import TZ_CN, parse_dt
 from lark_client import BASE_DIR, load_config, run_lark
 from run_pipeline import run_pipeline
@@ -278,12 +279,135 @@ def _process_topic_scan_once(
     return True
 
 
+def _shrink_assistant_feishu_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    cloned = json.loads(json.dumps(payload, ensure_ascii=False))
+    result = cloned.get("result")
+    if isinstance(result, dict):
+        msgs = result.get("messages")
+        if isinstance(msgs, list):
+            trimmed: list[dict[str, Any]] = []
+            for entry in msgs[-35:]:
+                if isinstance(entry, dict):
+                    item = dict(entry)
+                    if isinstance(item.get("content"), str):
+                        item["content"] = item["content"][:140]
+                    trimmed.append(item)
+            result["messages"] = trimmed
+    return cloned
+
+
+def _process_assistant_feishu_once(
+    app_id: str,
+    cfg: dict[str, Any],
+    prefetched_req: dict[str, Any] | None = None,
+) -> bool:
+    req = (
+        prefetched_req
+        if prefetched_req is not None
+        else _read_meta_json(app_id, "assistant_feishu_search")
+    )
+    if not req or req.get("status") != "pending":
+        return False
+
+    req_id = str(req.get("requestId", "") or "")
+    req_at = str(req.get("requestedAt", "") or "")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    t0 = time.monotonic()
+
+    parsed_req = parse_dt(req_at)
+    if parsed_req and (datetime.now(TZ_CN) - parsed_req).total_seconds() > 300:
+        _log(f"Ignoring stale assistant feishu search {req_id} from {req_at}")
+        stale_payload = dict(req)
+        stale_payload.update({"status": "idle", "finishedAt": now_iso, "message": "飞书检索请求已过期"})
+        _write_meta_json(app_id, "assistant_feishu_search", stale_payload)
+        return False
+
+    _log(f"Picked up assistant feishu search {req_id}")
+    running_payload = dict(req)
+    running_payload.update(
+        {
+            "status": "running",
+            "startedAt": now_iso,
+            "finishedAt": "",
+            "message": "电脑端正在并发检索飞书聊天与文档...",
+            "result": None,
+        }
+    )
+    _write_meta_json(app_id, "assistant_feishu_search", running_payload)
+
+    try:
+        result = run_assistant_feishu_search(req, cfg)
+        elapsed = time.monotonic() - t0
+        fin_iso = datetime.now(timezone.utc).isoformat()
+        msg = (
+            f"检索完成（{result.get('messageCount', 0)} 条消息，"
+            f"{result.get('chatCount', 0)} 个会话，{len(result.get('docs') or [])} 篇文档，"
+            f"耗时 {elapsed:.1f}s）"
+        )
+        done_payload = dict(req)
+        done_payload.update(
+            {
+                "status": "done",
+                "startedAt": now_iso,
+                "finishedAt": fin_iso,
+                "message": msg,
+                "result": result,
+            }
+        )
+        ok_write, err_write = _write_meta_json(app_id, "assistant_feishu_search", done_payload)
+        if not ok_write:
+            _log(f"Warn: assistant feishu write failed for {req_id}: {err_write}; retrying trimmed")
+            ok_write, err_write = _write_meta_json(
+                app_id,
+                "assistant_feishu_search",
+                _shrink_assistant_feishu_payload(done_payload),
+            )
+        if ok_write:
+            _log(f"Completed assistant feishu search {req_id} in {elapsed:.1f}s: {msg}")
+        else:
+            err_payload = dict(req)
+            err_payload.update(
+                {
+                    "status": "error",
+                    "startedAt": now_iso,
+                    "finishedAt": fin_iso,
+                    "message": f"写回检索结果失败：{err_write[:120]}",
+                    "result": None,
+                }
+            )
+            _write_meta_json(app_id, "assistant_feishu_search", err_payload)
+    except Exception as exc:
+        fin_iso = datetime.now(timezone.utc).isoformat()
+        err_txt = str(exc)[:180]
+        err_payload = dict(req)
+        err_payload.update(
+            {
+                "status": "error",
+                "startedAt": now_iso,
+                "finishedAt": fin_iso,
+                "message": f"电脑端检索异常：{err_txt}",
+                "result": None,
+            }
+        )
+        _write_meta_json(app_id, "assistant_feishu_search", err_payload)
+        _log(f"Error in assistant feishu search {req_id}: {err_txt}")
+    return True
+
+
 def process_once(cfg: dict[str, Any]) -> bool:
     app_id = cfg.get("outputs", {}).get("feishu_app_id", "").strip()
     if not app_id:
         return False
 
-    batch = _read_meta_json_batch(app_id, ["topic_scan_request", "sync_request"])
+    batch = _read_meta_json_batch(
+        app_id,
+        ["assistant_feishu_search", "topic_scan_request", "sync_request"],
+    )
+    af_req = batch.get("assistant_feishu_search")
+    if af_req and af_req.get("status") == "pending":
+        if _process_assistant_feishu_once(app_id, cfg, prefetched_req=af_req):
+            return True
+
     topic_req = batch.get("topic_scan_request")
     if topic_req and topic_req.get("status") == "pending":
         if _process_topic_scan_once(app_id, cfg, prefetched_req=topic_req):
