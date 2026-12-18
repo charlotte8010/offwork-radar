@@ -2255,8 +2255,8 @@ export default function RadarPage() {
               </div>
 
               {/* Sub-tags & Quick Toggles */}
-              <div className="mb-3.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+              <div className="mb-3.5 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
                   {subTags.map((tag: string) => (
                     <button
                       key={tag}
@@ -2274,12 +2274,16 @@ export default function RadarPage() {
                 </div>
 
                 {isArchiveView ? (
-                  <span className="text-xs text-[#64748B]">取消勾选可恢复至原分组</span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-[#64748B] sm:pt-0.5">
+                    取消勾选可恢复至原分组
+                  </span>
                 ) : isOnHoldView ? (
-                  <span className="text-xs text-[#B45309]">点击「恢复」可移回原分组继续跟进</span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-[#B45309] sm:pt-0.5">
+                    点击「恢复」可移回原分组继续跟进
+                  </span>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-[#64748B]">
-                    <label className="flex cursor-pointer items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-3 text-xs text-[#64748B] sm:flex-nowrap sm:pt-0.5">
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap">
                       <input
                         type="checkbox"
                         checked={onlyUrgent}
@@ -2290,7 +2294,7 @@ export default function RadarPage() {
                       />
                       仅看临近截止
                     </label>
-                    <label className="flex cursor-pointer items-center gap-1.5">
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap">
                       <input
                         type="checkbox"
                         checked={onlyPromise}
