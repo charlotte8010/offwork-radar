@@ -1512,7 +1512,9 @@ export default function RadarPage() {
         isTopicsSplitViewport
           ? 'min-h-screen pb-24 lg:h-screen lg:overflow-hidden lg:pb-0'
           : 'min-h-screen pb-24'
-      } overflow-x-clip bg-[#F8FAFC] text-[#1E293B] antialiased`}
+      } ${
+        showAiWorkbench ? 'lg:pr-[400px] xl:pr-[440px]' : ''
+      } overflow-x-clip bg-[#F8FAFC] text-[#1E293B] antialiased transition-[padding] duration-200`}
     >
       <div
         className={`mx-auto max-w-5xl px-4 sm:px-6 ${
@@ -1549,8 +1551,13 @@ export default function RadarPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowAiWorkbench(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB] transition hover:bg-[#DBEAFE]"
+              title={showAiWorkbench ? '收起 AI 工作台' : '展开 AI 工作台'}
+              onClick={() => setShowAiWorkbench((v: boolean) => !v)}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition ${
+                showAiWorkbench
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                  : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+              }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>AI 工作台</span>
@@ -2725,7 +2732,9 @@ export default function RadarPage() {
         syncStatus={syncStatus}
         isRemoteSyncActive={isRemoteSyncActive}
         onOpenLlmSettings={() => {
-          setShowAiWorkbench(false);
+          if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setShowAiWorkbench(false);
+          }
           setShowLlmModal(true);
         }}
       />

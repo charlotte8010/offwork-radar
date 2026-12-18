@@ -206,7 +206,7 @@ export default function AiWorkbenchDrawer({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && typeof window !== 'undefined' && window.innerWidth < 1024) {
         onClose();
       }
     };
@@ -564,16 +564,16 @@ export default function AiWorkbenchDrawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <>
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 bg-[#0F172A]/25 backdrop-blur-[1px] transition-opacity"
+        className="fixed inset-0 z-40 bg-[#0F172A]/25 backdrop-blur-[1px] transition-opacity lg:hidden"
       />
 
       <aside
         aria-label="AI 工作台"
-        className="relative z-50 flex h-full w-full flex-col border-l border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl sm:w-[460px]"
+        className="fixed inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-[#E2E8F0] bg-[#F8FAFC] shadow-2xl sm:w-[420px] lg:z-30 lg:w-[400px] lg:shadow-lg xl:w-[440px]"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -608,7 +608,8 @@ export default function AiWorkbenchDrawer({
             ) : null}
             <button
               type="button"
-              aria-label="关闭 AI 工作台"
+              title="收起 AI 工作台"
+              aria-label="收起 AI 工作台"
               onClick={onClose}
               className="cursor-pointer rounded-md p-1.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#1E293B]"
             >
@@ -932,6 +933,6 @@ export default function AiWorkbenchDrawer({
           </div>
         </div>
       </aside>
-    </div>
+    </>
   );
 }
