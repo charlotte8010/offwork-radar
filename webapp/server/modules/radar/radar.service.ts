@@ -3480,7 +3480,7 @@ export class RadarService {
       '   - 更新既有待办/事项时，item_id / topic_id 必须严格来自输入 standup / todos / topics 的真实 UUID，绝不可编造。\n' +
       '4. 飞书协同判断：\n' +
       '   - 如果用户明确要求“同步飞书 / 拉取最新飞书全量消息”，令 feishu_action={"type":"full_sync","reason":"..."} 且 operations=[]。\n' +
-      '   - 如果用户要求去飞书查询某人聊天、某群聊、某话题最新沟通内容（例如“查最近7天我和张靖聊了什么”），且 has_feishu_context 为 false，则令 feishu_action={"type":"search_feishu","queries":["关键词1"],"person_name":"人名或空","chat_name":"群名或空","lookback_days":7,"reason":"..."}，并将 operations=[]。\n' +
+      '   - 如果用户要求去飞书查询某人聊天、某群聊、某话题最新沟通内容（例如“查最近7天我和某位同事聊了什么”），且 has_feishu_context 为 false，则令 feishu_action={"type":"search_feishu","queries":["关键词1"],"person_name":"人名或空","chat_name":"群名或空","lookback_days":7,"reason":"..."}，并将 operations=[]。\n' +
       '   - 如果 has_feishu_context 为 true，严禁再触发 feishu_action（必须置为 null），请直接结合 feishu_context 与现有看板生成最终答复与 operations。\n' +
       '   - 如果用户只是查询看板现状、新增/修改/挂起/归类待办或拆分事项，feishu_action 置为 null。\n' +
       '5. 返回 JSON 结构：\n' +

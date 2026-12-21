@@ -659,7 +659,10 @@ def _call_topic_scan_llm(
 
     if provider == "auto":
         ai_key = _load_ai_service_key()
-        if ai_key:
+        gw_url = normalize_chat_completions_url(
+            str(llm_cfg.get("gateway_url") or os.environ.get("LLM_GATEWAY_URL", "") or "")
+        )
+        if ai_key and gw_url:
             model = str(llm_cfg.get("gateway_model") or "deepseek-flash")
             body = json.dumps(
                 {
@@ -671,7 +674,7 @@ def _call_topic_scan_llm(
                 ensure_ascii=False,
             ).encode("utf-8")
             req = urllib.request.Request(
-                "https://llm.baijia.com/v1/chat/completions",
+                gw_url,
                 data=body,
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {ai_key}"},
                 method="POST",
