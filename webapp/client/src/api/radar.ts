@@ -6,6 +6,7 @@ import type {
   AssistantExecuteRequest,
   AssistantExecuteResponse,
   AssistantFeishuSearchJobDto,
+  AssistantPlanJobDto,
   AssistantPlanRequest,
   AssistantPlanResponse,
   BoardResponse,
@@ -529,6 +530,22 @@ export async function planAssistant(payload: AssistantPlanRequest): Promise<Assi
     return res.data;
   } catch (error) {
     logger.error('AI 工作台规划失败', error);
+    throw error;
+  }
+}
+
+export async function fetchAssistantPlanJobStatus(): Promise<AssistantPlanJobDto> {
+  try {
+    const res = await withTransientRetry(() =>
+      axiosForBackend<AssistantPlanJobDto>({
+        url: '/api/radar/assistant/plan-job/status',
+        method: 'GET',
+        params: { _t: Date.now() },
+      }),
+    );
+    return res.data;
+  } catch (error) {
+    logger.error('查询 AI 工作台本地规划状态失败', error);
     throw error;
   }
 }

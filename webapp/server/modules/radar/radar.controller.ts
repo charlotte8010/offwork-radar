@@ -13,8 +13,10 @@ import {
 import { NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
 import {
   ApplyTopicScanResponse,
+  AssistantChatMessage,
   AssistantExecuteResponse,
   AssistantFeishuSearchJobDto,
+  AssistantPlanJobDto,
   AssistantPlanResponse,
   BoardResponse,
   CategoriesResponse,
@@ -241,6 +243,12 @@ export class RadarController {
   @Post('assistant/plan')
   async planAssistant(@Body() dto: AssistantPlanDto): Promise<AssistantPlanResponse> {
     return this.radarService.planAssistant(dto);
+  }
+
+  @Get('assistant/plan-job/status')
+  @Header('Cache-Control', 'no-store, no-cache, must-revalidate')
+  async getAssistantPlanJobStatus(): Promise<AssistantPlanJobDto> {
+    return this.radarService.getAssistantPlanJobStatus();
   }
 
   @NeedLogin()

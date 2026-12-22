@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from assistant_feishu import run_assistant_feishu_search
+from assistant_planner import run_assistant_plan
 from collector import TZ_CN, parse_dt
 from lark_client import BASE_DIR, load_config, run_lark
 from run_pipeline import run_pipeline
@@ -394,6 +395,123 @@ def _process_assistant_feishu_once(
     return True
 
 
+def _shrink_assistant_plan_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    cloned = json.loads(json.dumps(payload, ensure_ascii=False))
+    result = cloned.get("result")
+    if isinstance(result, dict):
+        ops = result.get("operations")
+        if isinstance(ops, list):
+            for entry in ops:
+                if isinstance(entry, dict) and isinstance(entry.get("sourceContext"), str):
+                    entry["sourceContext"] = entry["sourceContext"][:240]
+    if isinstance(cloned.get("feishuContext"), dict):
+        cloned["feishuContext"] = None
+    return cloned
+
+
+def _process_assistant_plan_once(
+    app_id: str,
+    cfg: dict[str, Any],
+    prefetched_req: dict[str, Any] | None = None,
+) -> bool:
+    req = (
+        prefetched_req
+        if prefetched_req is not None
+        else _read_meta_json(app_id, "assistant_plan_job")
+    )
+    if not req or req.get("status") != "pending":
+        return False
+
+    req_id = str(req.get("requestId", "") or "")
+    req_at = str(req.get("requestedAt", "") or "")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    t0 = time.monotonic()
+
+    parsed_req = parse_dt(req_at)
+    if parsed_req and (datetime.now(TZ_CN) - parsed_req).total_seconds() > 180:
+        _log(f"Ignoring stale assistant plan job {req_id} from {req_at}")
+        stale_payload = dict(req)
+        stale_payload.update({"status": "idle", "finishedAt": now_iso, "message": "本地规划请求已过期"})
+        _write_meta_json(app_id, "assistant_plan_job", stale_payload)
+        return False
+
+    _log(f"Picked up assistant plan job {req_id}")
+
+    def _emit_progress(msg_txt: str) -> None:
+        running_payload = dict(req)
+        running_payload.update(
+            {
+                "status": "running",
+                "startedAt": now_iso,
+                "finishedAt": "",
+                "message": msg_txt[:180],
+                "result": None,
+            }
+        )
+        _write_meta_json(app_id, "assistant_plan_job", running_payload)
+
+    _emit_progress("电脑端已接单，正在读取看板并调用大模型...")
+
+    try:
+        plan_result = run_assistant_plan(req, cfg, on_progress=_emit_progress)
+        elapsed = time.monotonic() - t0
+        fin_iso = datetime.now(timezone.utc).isoformat()
+        ops_cnt = len(plan_result.get("operations") or [])
+        done_msg = (
+            f"规划完成（耗时{elapsed:.1f}s，生成{ops_cnt}项待确认变更）"
+            if ops_cnt > 0
+            else f"规划完成（耗时{elapsed:.1f}s）"
+        )
+        done_payload = dict(req)
+        done_payload.update(
+            {
+                "status": "done",
+                "startedAt": now_iso,
+                "finishedAt": fin_iso,
+                "message": done_msg,
+                "result": plan_result,
+            }
+        )
+        ok_write, err_write = _write_meta_json(app_id, "assistant_plan_job", done_payload)
+        if not ok_write:
+            _log(f"Warn: assistant plan write failed for {req_id}: {err_write}; retrying trimmed")
+            ok_write, err_write = _write_meta_json(
+                app_id,
+                "assistant_plan_job",
+                _shrink_assistant_plan_payload(done_payload),
+            )
+        if ok_write:
+            _log(f"Completed assistant plan job {req_id} in {elapsed:.1f}s: {done_msg}")
+        else:
+            err_payload = dict(req)
+            err_payload.update(
+                {
+                    "status": "error",
+                    "startedAt": now_iso,
+                    "finishedAt": fin_iso,
+                    "message": f"写回规划结果失败：{err_write[:120]}",
+                    "result": None,
+                }
+            )
+            _write_meta_json(app_id, "assistant_plan_job", err_payload)
+    except Exception as exc:
+        fin_iso = datetime.now(timezone.utc).isoformat()
+        err_txt = str(exc)[:180]
+        err_payload = dict(req)
+        err_payload.update(
+            {
+                "status": "error",
+                "startedAt": now_iso,
+                "finishedAt": fin_iso,
+                "message": f"电脑端AI规划异常：{err_txt}",
+                "result": None,
+            }
+        )
+        _write_meta_json(app_id, "assistant_plan_job", err_payload)
+        _log(f"Error in assistant plan job {req_id}: {err_txt}")
+    return True
+
+
 def process_once(cfg: dict[str, Any]) -> bool:
     app_id = cfg.get("outputs", {}).get("feishu_app_id", "").strip()
     if not app_id:
@@ -401,8 +519,13 @@ def process_once(cfg: dict[str, Any]) -> bool:
 
     batch = _read_meta_json_batch(
         app_id,
-        ["assistant_feishu_search", "topic_scan_request", "sync_request"],
+        ["assistant_plan_job", "assistant_feishu_search", "topic_scan_request", "sync_request"],
     )
+    ap_req = batch.get("assistant_plan_job")
+    if ap_req and ap_req.get("status") == "pending":
+        if _process_assistant_plan_once(app_id, cfg, prefetched_req=ap_req):
+            return True
+
     af_req = batch.get("assistant_feishu_search")
     if af_req and af_req.get("status") == "pending":
         if _process_assistant_feishu_once(app_id, cfg, prefetched_req=af_req):

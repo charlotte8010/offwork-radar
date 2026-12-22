@@ -589,12 +589,32 @@ export interface AssistantPlanRequest {
   feishuContext?: AssistantFeishuSearchResultDto | null;
 }
 
+export interface AssistantLocalPlanJobRef {
+  requestId: string;
+  status: 'pending' | 'running';
+  message: string;
+}
+
 export interface AssistantPlanResponse {
   reply: string;
   engine: string;
   feishuAction: AssistantFeishuAction | null;
   operations: AssistantOperation[];
   warnings: string[];
+  localPlanJob?: AssistantLocalPlanJobRef | null;
+}
+
+export interface AssistantPlanJobDto {
+  requestId: string;
+  status: TopicScanStatus;
+  userMessage: string;
+  history: AssistantChatMessage[];
+  feishuContext: AssistantFeishuSearchResultDto | null;
+  requestedAt: string;
+  startedAt: string;
+  finishedAt: string;
+  message: string;
+  result: AssistantPlanResponse | null;
 }
 
 export interface AssistantExecuteRequest {

@@ -20,9 +20,11 @@ import type {
   AssistantFeishuSearchResultDto,
   AssistantOperation,
   AssistantOperationType,
+  AssistantPlanResponse,
   SyncStatusDto,
 } from '@shared/api.interface';
 import { radarApi } from '@/api';
+import { getApiErrorMessage } from '@/lib/api-error';
 
 interface AiWorkbenchDrawerProps {
   open: boolean;
@@ -113,17 +115,6 @@ function priorityText(p?: string): string {
   return '中优';
 }
 
-function extractApiError(err: unknown): string {
-  if (err && typeof err === 'object') {
-    const e = err as { response?: { data?: { message?: unknown } }; message?: string };
-    const msg = e.response?.data?.message;
-    if (typeof msg === 'string' && msg.trim()) return msg.trim();
-    if (Array.isArray(msg) && msg.length > 0) return String(msg[0]);
-    if (typeof e.message === 'string' && e.message.trim()) return e.message.trim();
-  }
-  return '请求失败，请稍后重试';
-}
-
 function buildOperationTags(op: AssistantOperation): string[] {
   const tags: string[] = [];
   if (op.type === 'create_item') {
@@ -180,11 +171,14 @@ export default function AiWorkbenchDrawer({
   const [activeFullSyncTurnId, setActiveFullSyncTurnId] = useState<string>('');
   const [activeSearchTurnId, setActiveSearchTurnId] = useState<string>('');
   const [activeSearchReqId, setActiveSearchReqId] = useState<string>('');
+  const [activePlanTurnId, setActivePlanTurnId] = useState<string>('');
+  const [activePlanReqId, setActivePlanReqId] = useState<string>('');
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const turnsRef = useRef<WorkbenchTurn[]>([]);
   const searchStartAtRef = useRef<number>(0);
+  const planStartAtRef = useRef<number>(0);
   const syncStartedSeenRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -256,6 +250,158 @@ export default function AiWorkbenchDrawer({
       }
     }
   }, [activeFullSyncTurnId, syncStatus, onBoardRefresh]);
+
+  const applyPlanResponse = async (turnId: string, plan: AssistantPlanResponse) => {
+    if (plan.localPlanJob?.requestId) {
+      planStartAtRef.current = Date.now();
+      setActivePlanTurnId(turnId);
+      setActivePlanReqId(plan.localPlanJob.requestId);
+      updateTurnById(turnId, (t) => ({
+        ...t,
+        text: plan.localPlanJob?.message || '云端暂未配置模型 API，已自动转交电脑端大模型处理...',
+        engine: undefined,
+        warnings: plan.warnings,
+      }));
+      return;
+    }
+
+    if (plan.feishuAction?.type === 'full_sync') {
+      syncStartedSeenRef.current = false;
+      setActiveFullSyncTurnId(turnId);
+      updateTurnById(turnId, (t) => ({
+        ...t,
+        text: plan.reply || '已发起飞书全量同步，完成后会自动刷新左侧看板。',
+        engine: plan.engine,
+        warnings: plan.warnings,
+        feishuTask: {
+          action: plan.feishuAction!,
+          status: isRemoteSyncActive ? 'running' : 'pending',
+          message: isRemoteSyncActive ? '飞书同步正在执行中...' : '正在下发全量同步指令...',
+        },
+      }));
+      if (!isRemoteSyncActive) {
+        await onTriggerFeishuSync();
+      } else {
+        syncStartedSeenRef.current = true;
+      }
+      setBusy(false);
+      return;
+    }
+
+    if (plan.feishuAction?.type === 'search_feishu') {
+      const action = plan.feishuAction;
+      updateTurnById(turnId, (t) => ({
+        ...t,
+        text: plan.reply || '收到，正在派发电脑端去飞书检索相关聊天记录...',
+        engine: plan.engine,
+        warnings: plan.warnings,
+        feishuTask: {
+          action,
+          status: 'pending',
+          message: '正在向电脑端发送检索指令...',
+        },
+      }));
+      const job = await radarApi.startAssistantFeishuSearch({
+        queries: action.queries,
+        personName: action.personName,
+        chatName: action.chatName,
+        lookbackDays: action.lookbackDays ?? 7,
+      });
+      searchStartAtRef.current = Date.now();
+      setActiveSearchTurnId(turnId);
+      setActiveSearchReqId(job.requestId);
+      return;
+    }
+
+    const selectedMap: Record<string, boolean> = {};
+    for (const op of plan.operations) {
+      selectedMap[op.opId] = true;
+    }
+    updateTurnById(turnId, (t) => ({
+      ...t,
+      text: plan.reply,
+      engine: plan.engine,
+      warnings: [...(t.warnings ?? []), ...plan.warnings],
+      proposal:
+        plan.operations.length > 0
+          ? {
+              operations: plan.operations,
+              selectedIds: selectedMap,
+              executing: false,
+              executedResult: null,
+            }
+          : undefined,
+    }));
+    setBusy(false);
+  };
+
+  // Poll local daemon assistant plan job when cloud LLM config is absent or unreachable
+  useEffect(() => {
+    if (!activePlanTurnId || !activePlanReqId) return;
+    let cancelled = false;
+
+    const timer = window.setInterval(async () => {
+      if (cancelled) return;
+      try {
+        const job = await radarApi.fetchAssistantPlanJobStatus();
+        if (cancelled) return;
+        if (job.requestId && job.requestId !== activePlanReqId) return;
+
+        if (job.status === 'pending' || job.status === 'running') {
+          const waitHint =
+            job.status === 'pending' && Date.now() - planStartAtRef.current > 15000
+              ? '（等待较久，请确认公司电脑在线且本地同步守护进程正在运行）'
+              : '';
+          updateTurnById(activePlanTurnId, (t) => ({
+            ...t,
+            text: `${job.message || '电脑端大模型正在处理中...'}${waitHint}`,
+          }));
+          return;
+        }
+
+        window.clearInterval(timer);
+        const turnId = activePlanTurnId;
+        setActivePlanTurnId('');
+        setActivePlanReqId('');
+
+        if (job.status === 'error' || !job.result) {
+          const errMsg = job.message || '电脑端大模型规划失败';
+          const needSetup =
+            errMsg.includes('模型设置') ||
+            errMsg.includes('API Key') ||
+            errMsg.includes('守护进程');
+          updateTurnById(turnId, (t) => ({
+            ...t,
+            text: '暂时无法完成规划。',
+            errorText: errMsg,
+            needLlmSetup: needSetup,
+          }));
+          setBusy(false);
+          return;
+        }
+
+        try {
+          await applyPlanResponse(turnId, job.result);
+        } catch (err) {
+          if (!cancelled) {
+            updateTurnById(turnId, (t) => ({
+              ...t,
+              text: '暂时无法完成规划。',
+              errorText: getApiErrorMessage(err, '处理规划结果失败，请稍后重试'),
+            }));
+            setBusy(false);
+          }
+        }
+      } catch (err) {
+        logger.warn('轮询本地 AI 规划状态失败', err);
+      }
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activePlanTurnId, activePlanReqId]);
 
   useEffect(() => {
     if (!activeSearchTurnId || !activeSearchReqId) return;
@@ -343,6 +489,10 @@ export default function AiWorkbenchDrawer({
             feishuContext: searchResult,
           });
           if (cancelled) return;
+          if (plan.localPlanJob?.requestId) {
+            await applyPlanResponse(turnId, plan);
+            return;
+          }
           const selectedMap: Record<string, boolean> = {};
           for (const op of plan.operations) {
             selectedMap[op.opId] = true;
@@ -362,15 +512,15 @@ export default function AiWorkbenchDrawer({
                   }
                 : undefined,
           }));
+          setBusy(false);
         } catch (err) {
           if (!cancelled) {
             updateTurnById(turnId, (t) => ({
               ...t,
-              errorText: extractApiError(err),
+              errorText: getApiErrorMessage(err, '整理飞书检索结果失败，请稍后重试'),
             }));
+            setBusy(false);
           }
-        } finally {
-          if (!cancelled) setBusy(false);
         }
       } catch (err) {
         logger.warn('轮询飞书定向检索状态失败', err);
@@ -409,77 +559,9 @@ export default function AiWorkbenchDrawer({
         message: prompt,
         history,
       });
-
-      if (plan.feishuAction?.type === 'full_sync') {
-        syncStartedSeenRef.current = false;
-        setActiveFullSyncTurnId(assistantTurnId);
-        updateTurnById(assistantTurnId, (t) => ({
-          ...t,
-          text: plan.reply || '已发起飞书全量同步，完成后会自动刷新左侧看板。',
-          engine: plan.engine,
-          warnings: plan.warnings,
-          feishuTask: {
-            action: plan.feishuAction!,
-            status: isRemoteSyncActive ? 'running' : 'pending',
-            message: isRemoteSyncActive ? '飞书同步正在执行中...' : '正在下发全量同步指令...',
-          },
-        }));
-        if (!isRemoteSyncActive) {
-          await onTriggerFeishuSync();
-        } else {
-          syncStartedSeenRef.current = true;
-        }
-        setBusy(false);
-        return;
-      }
-
-      if (plan.feishuAction?.type === 'search_feishu') {
-        const action = plan.feishuAction;
-        updateTurnById(assistantTurnId, (t) => ({
-          ...t,
-          text: plan.reply || '收到，正在派发电脑端去飞书检索相关聊天记录...',
-          engine: plan.engine,
-          warnings: plan.warnings,
-          feishuTask: {
-            action,
-            status: 'pending',
-            message: '正在向电脑端发送检索指令...',
-          },
-        }));
-        const job = await radarApi.startAssistantFeishuSearch({
-          queries: action.queries,
-          personName: action.personName,
-          chatName: action.chatName,
-          lookbackDays: action.lookbackDays ?? 7,
-        });
-        searchStartAtRef.current = Date.now();
-        setActiveSearchTurnId(assistantTurnId);
-        setActiveSearchReqId(job.requestId);
-        return;
-      }
-
-      const selectedMap: Record<string, boolean> = {};
-      for (const op of plan.operations) {
-        selectedMap[op.opId] = true;
-      }
-      updateTurnById(assistantTurnId, (t) => ({
-        ...t,
-        text: plan.reply,
-        engine: plan.engine,
-        warnings: plan.warnings,
-        proposal:
-          plan.operations.length > 0
-            ? {
-                operations: plan.operations,
-                selectedIds: selectedMap,
-                executing: false,
-                executedResult: null,
-              }
-            : undefined,
-      }));
-      setBusy(false);
+      await applyPlanResponse(assistantTurnId, plan);
     } catch (err) {
-      const errMsg = extractApiError(err);
+      const errMsg = getApiErrorMessage(err, '规划请求失败，请稍后重试');
       const needSetup =
         errMsg.includes('模型设置') || errMsg.includes('API Key') || errMsg.includes('模型');
       updateTurnById(assistantTurnId, (t) => ({
@@ -553,7 +635,7 @@ export default function AiWorkbenchDrawer({
         toast.warning(`已应用 ${res.appliedCount} 项，另有 ${res.failedCount} 项未成功`);
       }
     } catch (err) {
-      const msg = extractApiError(err);
+      const msg = getApiErrorMessage(err, '执行失败，请稍后重试');
       updateTurnById(turnId, (t) =>
         t.proposal ? { ...t, proposal: { ...t.proposal, executing: false } } : t,
       );
@@ -599,6 +681,8 @@ export default function AiWorkbenchDrawer({
                   setActiveFullSyncTurnId('');
                   setActiveSearchTurnId('');
                   setActiveSearchReqId('');
+                  setActivePlanTurnId('');
+                  setActivePlanReqId('');
                 }}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#1E293B] disabled:opacity-50"
               >
@@ -671,7 +755,7 @@ export default function AiWorkbenchDrawer({
                 : 0;
               const isThinkingOnly =
                 busy &&
-                turn.text === '正在结合看板数据思考中...' &&
+                (turn.text === '正在结合看板数据思考中...' || turn.id === activePlanTurnId) &&
                 !turn.feishuTask &&
                 !turn.errorText;
 
